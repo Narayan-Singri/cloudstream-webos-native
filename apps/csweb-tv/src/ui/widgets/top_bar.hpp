@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The top of every main screen (designs 01, 02, 09): the profile avatar on the left (it opens the
-// profiles, as CloudStream's account button on TV), the glass
-// navigation pill in the middle, and a slot on the right (the Home screen puts the provider picker
-// and the clock there).
+// The top of every main screen (designs 01, 02, 09): the profile avatar button on the left (at rest
+// just the circular icon; on focus/hover it lifts with an avatar-tinted glow and reveals the
+// profile name below and a 12-hour clock beside it), the glass navigation pill in the middle, and
+// a slot on the right (the Home screen puts the provider picker there).
 #pragma once
 
 #include "app/router.hpp"
+#include "ui/widgets/clock_format.hpp"
 #include "ui/widgets/glass.hpp"
 #include "ui/widgets/nav_bar.hpp"
 
@@ -14,7 +15,7 @@
 
 namespace csweb::ui {
 
-class PillButton;
+class ProfileButton;
 
 class TopBar : public wnk::ui::Row {
  public:
@@ -32,8 +33,7 @@ class TopBar : public wnk::ui::Row {
  private:
     void show_profile();
     app::Router &router_;
-    wnk::ui::Label *avatar_ = nullptr;
-    PillButton *who_ = nullptr;
+    ProfileButton *profile_ = nullptr;
     wnk::ui::View *current_tab_ = nullptr;
     wnk::ui::Row *right_;
     core::Signal::Subscription profile_sub_;

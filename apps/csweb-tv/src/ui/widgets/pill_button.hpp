@@ -10,6 +10,7 @@
 #pragma once
 
 #include "ui/widgets/glass.hpp"
+#include "ui/widgets/glow.hpp"
 #include "ui/widgets/icons.hpp"
 
 #include "wnk/ui/widgets.hpp"
@@ -25,6 +26,7 @@ class PillButton : public wnk::ui::Button {
     PillButton &set_selected(bool on);  // Ghost tabs: the section shown, marked when not focused
     PillButton &set_icon(std::string icon);
     PillButton &set_frosted(bool on);
+    PillButton &set_glow_enabled(bool on);
     PillButton &set_suffix(std::string suffix);  // drawn after the text, never cut
     bool selected() const { return selected_; }
 
@@ -33,6 +35,7 @@ class PillButton : public wnk::ui::Button {
     void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
     void update(wnk::ui::Ui &ui, float dt) override;
     void draw(wnk::ui::Ui &ui) override;
+    void draw_over(wnk::ui::Ui &ui) override;
 
  private:
     float text_size() const;
@@ -43,6 +46,8 @@ class PillButton : public wnk::ui::Button {
     bool selected_ = false;
     bool shown_dark_ = false;
     bool frosted_ = false;
+    bool glow_enabled_ = true;
+    glow::Effect glow_;
     glass::Surface surface_;
     IconView *icon_light_ = nullptr;
     IconView *icon_dark_ = nullptr;

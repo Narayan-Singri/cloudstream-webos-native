@@ -13,6 +13,7 @@
 #include "ui/screens/splash_screen.hpp"
 #include "ui/widgets/glass.hpp"
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/glow.hpp"
 #include "ui/widgets/icons.hpp"
 
 #include "wnk/log.hpp"
@@ -83,6 +84,7 @@ void Application::on_start(wnk::app::Context &ctx) {
     make_dir(data_dir);
     ui::set_asset_root(app_dir);
     ui::glass::init(ctx.images(), &ctx.pool(), &ctx.dispatcher());
+    ui::glow::init(ctx.images(), &ctx.pool(), &ctx.dispatcher());
     services_.ctx = &ctx;
 
     settings_ = std::make_unique<settings::SettingsStore>(ctx.store(), ctx.pool());

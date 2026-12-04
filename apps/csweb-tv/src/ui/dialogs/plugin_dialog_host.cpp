@@ -4,6 +4,7 @@
 #include "plugins/dialog_image.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/pill_button.hpp"
 
 #include "wnk/log.hpp"
@@ -201,7 +202,7 @@ void PluginDialogHost::build(View &parent, const json &v, int dialog) {
         img.set_size(static_cast<float>(w) * scale, static_cast<float>(h) * scale);
         img.name = view_name(key);
     } else if (type == "text-field") {
-        auto &f = parent.add<TextField>(text_of(v, "hint"));
+        auto &f = parent.add<GlowTextField>(text_of(v, "hint"));
         const bool password = v.value("input", "") == "password";
         f.set_password(password);
         f.set_width(Dim::fixed(760));
@@ -215,7 +216,7 @@ void PluginDialogHost::build(View &parent, const json &v, int dialog) {
         fields_.push_back({key, [fp] { return json(fp->text()); },
                            password ? std::function<bool()>([touched] { return *touched; }) : std::function<bool()>()});
     } else if (type == "checkbox" || type == "switch" || type == "toggle") {
-        auto &t = parent.add<Toggle>(text_of(v, "text"), bool_of(v, "checked", false));
+        auto &t = parent.add<GlowToggle>(text_of(v, "text"), bool_of(v, "checked", false));
         t.set_style(type == "checkbox" ? Toggle::Style::Check : Toggle::Style::Switch);
         t.set_width(Dim::fixed(760));
         t.set_enabled(enabled);

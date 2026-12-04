@@ -14,6 +14,9 @@ PillButton::PillButton(std::string text, std::string icon, Style style, ClickHan
     : Button(std::move(text), std::move(on_click)), style_(style), height_(height) {
     set_focus_ring(false);
     set_padding({});  // the pill's own insets are part of its measured size (Button pads otherwise)
+    glow_.set_lift(0.0f);
+    glow_.set_expand(0.0f);
+    glow_.set_shadow_alpha(0.0f);
     set_icon(std::move(icon));
     if (this->text().empty() && accessible_label.empty()) accessible_label = icon_;
 }
@@ -25,6 +28,12 @@ PillButton &PillButton::set_selected(bool on) {
 
 PillButton &PillButton::set_frosted(bool on) {
     frosted_ = on;
+    return *this;
+}
+
+PillButton &PillButton::set_glow_enabled(bool on) {
+    glow_enabled_ = on;
+    if (!on) set_translation({});
     return *this;
 }
 
@@ -82,6 +91,7 @@ void PillButton::layout_content(Ui &ui, const wnk::Rect &content) {
 void PillButton::update(Ui &ui, float dt) {
     Button::update(ui, dt);
     const bool focused = ui.is_focused(this);
+    if (glow_enabled_) glow_.update(*this, dt, focused);
     const bool dark = focused || style_ == Style::Primary;
     if (icon_light_ && dark != shown_dark_) {
         shown_dark_ = dark;
@@ -95,8 +105,11 @@ void PillButton::draw(Ui &ui) {
     const wnk::Rect f = frame();
     const bool focused = ui.is_focused(this);
     const float radius = f.h * 0.5f;
+    if (glow_enabled_) glow_.draw_under(ui, f, radius);
     if (style_ == Style::Primary) {
-        if (focused) r.fill_rect({f.x - 6, f.y - 6, f.w + 12, f.h + 12}, ui.fade(theme::kFocusFill.with_alpha(0.3f)), radius + 6);
+        if (focused && !glow_enabled_) {
+            r.fill_rect({f.x - 6, f.y - 6, f.w + 12, f.h + 12}, ui.fade(theme::kFocusFill.with_alpha(0.3f)), radius + 6);
+        }
         r.fill_rect(f, ui.fade(theme::kFocusFill), radius);
     } else if (focused) {
         r.fill_rect(f, ui.fade(theme::kFocusFill), radius);
@@ -126,6 +139,10 @@ void PillButton::draw(Ui &ui) {
     const float x = f.x + pad + icon;
     const float advance = r.draw_text(s, {x, baseline}, shown);
     if (!suffix_.empty()) r.draw_text(s, {x + advance, baseline}, suffix_);
+}
+
+void PillButton::draw_over(Ui &ui) {
+    if (glow_enabled_) glow_.draw_over(ui, frame(), frame().h * 0.5f);
 }
 
 }  // namespace csweb::ui

@@ -4,6 +4,7 @@
 #include "profiles/profiles.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/pill_button.hpp"
 #include "ui/widgets/pin_pad.hpp"
 #include "ui/widgets/profile_avatar.hpp"
@@ -21,7 +22,7 @@ void prompt_pin(Ui &ui, const std::string &title, const std::string &message,
                 std::function<void(Ui &, const std::string &)> done) {
     auto d = std::make_unique<GlassDialog>(title, message);
     Dialog *dlg = d.get();
-    auto &field = d->body().add<TextField>("4 digits");
+    auto &field = d->body().add<GlowTextField>("4 digits");
     field.set_password(true).set_max_length(4);
     field.set_width(Dim::fixed(500));
     field.name = "profiles.pin";
@@ -41,7 +42,7 @@ void ask_profile_name(Ui &ui, const std::string &title, const std::string &curre
                       std::function<void(Ui &, const std::string &)> done) {
     auto d = std::make_unique<GlassDialog>(title);
     Dialog *dlg = d.get();
-    auto &field = d->body().add<TextField>("Name");
+    auto &field = d->body().add<GlowTextField>("Name");
     field.set_max_length(40);
     field.set_text(current);
     field.set_width(Dim::fixed(700));

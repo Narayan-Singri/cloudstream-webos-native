@@ -3,14 +3,104 @@
 
 #include "profiles/profiles.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/widgets/glow.hpp"
 #include "ui/widgets/pill_button.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace csweb::ui {
 
 using namespace wnk::ui;
 using Tab = app::Router::Tab;
+
+class ProfileButton : public View {
+ public:
+    explicit ProfileButton(ClickHandler on_click) : on_click_(std::move(on_click)) {
+        set_focusable(true);
+        set_focus_ring(false);
+        name = "nav.profile";
+        accessible_label = "Profiles";
+        glow_.set_lift(4.0f);
+        glow_.set_expand(3.0f);
+        glow_.set_shadow_alpha(0.85f);
+    }
+
+    void set_profile(const std::string &profile_name, const std::string &initials, wnk::render::Color colour) {
+        profile_name_ = profile_name;
+        initials_ = initials;
+        colour_ = colour;
+        glow_.set_palette(glow::tinted_palette(colour));
+        accessible_label = profile_name_.empty() ? "Profiles" : profile_name_;
+    }
+
+    std::string accessible_text() const override { return accessible_label; }
+
+ protected:
+    wnk::Size measure_content(Ui &, wnk::Size) override { return {72.0f, 72.0f}; }
+
+    bool on_action(Ui &ui, const wnk::input::ActionEvent &e) override {
+        if (e.action != wnk::input::Action::Confirm || !on_click_) return false;
+        if (e.phase == wnk::input::Phase::Press) on_click_(ui);
+        return true;
+    }
+
+    void update(Ui &ui, float dt) override {
+        View::update(ui, dt);
+        const bool focused = ui.is_focused(this);
+        glow_.update(*this, dt, focused);
+        if (focused && (clock_text_.empty() || ui.now_ms() - last_clock_ms_ > 10000)) {
+            last_clock_ms_ = ui.now_ms();
+            const std::time_t now = std::time(nullptr);
+            if (const std::tm *lt = std::localtime(&now)) clock_text_ = format_clock_12h(*lt);
+        }
+    }
+
+    void draw(Ui &ui) override {
+        auto &r = ui.renderer();
+        const wnk::Rect f = frame();
+        const float rad = f.h * 0.5f;
+        glow_.draw_under(ui, f, rad);
+
+        const wnk::Rect disc = glow_.expanded(f);
+        r.fill_rect(disc, ui.fade(colour_), disc.h * 0.5f);
+
+        const wnk::render::TextStyle ts{ui.theme().bold, 28, ui.fade(theme::kText)};
+        const float tw = r.measure_text(ts, initials_);
+        r.draw_text(ts, {disc.x + (disc.w - tw) * 0.5f, disc.y + (disc.h - r.line_height(ts)) * 0.5f + r.ascent(ts)},
+                    initials_);
+        glow_.draw_over(ui, f, rad);
+
+        const float t = glow_.progress();
+        if (t <= 0.001f) return;
+
+        // Profile name below the icon, smoothly fading and sliding in on focus/hover.
+        if (!profile_name_.empty()) {
+            const wnk::render::TextStyle ns{ui.theme().bold, theme::kCaption, ui.fade(theme::kText.with_alpha(t))};
+            const float nw = r.measure_text(ns, profile_name_);
+            const float ny = disc.y + disc.h + 8.0f + (1.0f - t) * 6.0f;
+            const float nx = std::max(f.x, disc.x + (disc.w - nw) * 0.5f);
+            r.draw_text(ns, {nx, ny + r.ascent(ns)}, profile_name_);
+        }
+
+        // 12-hour clock beside on the right side of the icon, smoothly fading and sliding in.
+        if (!clock_text_.empty()) {
+            const wnk::render::TextStyle cs{ui.theme().bold, theme::kBody, ui.fade(theme::kTextSecondary.with_alpha(t))};
+            const float cx = disc.x + disc.w + 16.0f - (1.0f - t) * 8.0f;
+            const float cy = disc.y + (disc.h - r.line_height(cs)) * 0.5f + r.ascent(cs);
+            r.draw_text(cs, {cx, cy}, clock_text_);
+        }
+    }
+
+ private:
+    ClickHandler on_click_;
+    std::string profile_name_;
+    std::string initials_;
+    std::string clock_text_;
+    double last_clock_ms_ = -1e9;
+    wnk::render::Color colour_ = theme::kPlaceholder;
+    glow::Effect glow_;
+};
 
 TopBar::TopBar(app::Router &router, Tab current) : Row(0), router_(router) {
     set_padding({theme::kSafeX, theme::kSafeTop, theme::kSafeX, 0});
@@ -19,15 +109,7 @@ TopBar::TopBar(app::Router &router, Tab current) : Row(0), router_(router) {
     auto &left = add<Row>(0);
     left.set_width(Dim::fill());
     left.set_align(Align::Start, Align::Center);
-    left.set_gap(14);
-    avatar_ = &left.add<Label>("", TextRole::Body);
-    avatar_->set_bold(true).set_text_align(Align::Center);
-    avatar_->set_size(72, 72);
-    avatar_->set_padding({0, 18, 0, 0});
-    // The profile's name ("Profiles" while there is only the default one); opens the picker.
-    who_ = &left.add<PillButton>("", "", PillButton::Style::Ghost, [&router](Ui &ui) { router.open_profiles(ui); }, 56);
-    who_->name = "nav.profile";
-    who_->accessible_label = "Profiles";
+    profile_ = &left.add<ProfileButton>([&router](Ui &ui) { router.open_profiles(ui); });
     profile_sub_ = router.services().profile_changed.subscribe([this] { show_profile(); });
     show_profile();
 
@@ -86,9 +168,7 @@ void TopBar::draw(Ui &ui) {
 void TopBar::show_profile() {
     const auto &s = router_.services();
     const profiles::Profile &p = s.profiles.current();
-    avatar_->set_text(profiles::initials(p.name));
-    avatar_->set_background(theme::avatar_colour(p.image_index), 36);
-    who_->set_text(s.profiles.all().size() > 1 ? p.name : "Profiles");
+    profile_->set_profile(p.name, profiles::initials(p.name), theme::avatar_colour(p.image_index));
 }
 
 }  // namespace csweb::ui

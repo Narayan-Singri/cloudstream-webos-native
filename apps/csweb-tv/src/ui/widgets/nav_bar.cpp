@@ -15,6 +15,7 @@ NavBar::NavBar() : Row(4) {
 
 PillButton &NavBar::add_tab(std::string text, std::string icon, ClickHandler on_click) {
     auto &b = add<PillButton>(std::move(text), std::move(icon), PillButton::Style::Ghost, std::move(on_click));
+    b.set_glow_enabled(false);
     tabs_.push_back(&b);
     return b;
 }

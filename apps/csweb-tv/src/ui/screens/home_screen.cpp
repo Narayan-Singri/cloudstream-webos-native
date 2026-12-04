@@ -8,6 +8,7 @@
 #include "ui/widgets/art.hpp"
 #include "ui/widgets/glass_dialog.hpp"
 #include "ui/widgets/pill_button.hpp"
+#include "ui/widgets/poster_card.hpp"
 #include "ui/widgets/top_bar.hpp"
 #include "ui/widgets/type_chips.hpp"
 
@@ -15,7 +16,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <ctime>
 #include <functional>
 #include <memory>
 #include <set>
@@ -74,9 +74,11 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
         if (!hero_item_.url.empty()) s_.router->open_details(ui, provider_, hero_item_);
     }, 72);
     hero_play_->name = "home.hero.open";
+    hero_play_->set_glow_enabled(false);
     hero_info_ = &buttons.add<PillButton>("", "refresh", PillButton::Style::Glass, [this](Ui &) { pick_hero(); }, 72);
     hero_info_->accessible_label = "Another pick";
     hero_info_->set_frosted(true);
+    hero_info_->set_glow_enabled(false);
 
     state_ = &content_->add<Column>(24);
     state_text_ = &state_->add<Label>("Loading plugins…", TextRole::Title);
@@ -142,8 +144,6 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
                                                      [this](Ui &ui) { open_provider_picker(ui); }, 60);
     provider_button_->name = "home.provider";
     provider_button_->set_frosted(true);
-    clock_ = &top_->right().add<Label>("");
-    clock_->set_bold(true);
 
     plugins_sub_ = s_.plugins_changed.subscribe([this] {
         if (Ui *u = ui()) refresh(*u);
@@ -189,7 +189,7 @@ void HomeScreen::update_because() {
                             because_rail_->set_visible(any);
                             because_rail_->set_items(because_items_.size(), [this](Ui &, size_t i) {
                                 const auto &it = because_items_[i];
-                                auto card = std::make_unique<Card>(it.name, it.poster_url,
+                                auto card = std::make_unique<PosterCard>(it.name, it.poster_url,
                                                                    it.year > 0 ? std::to_string(it.year) : std::string());
                                 card->image_aspect = 1.5f;
                                 return card;
@@ -206,7 +206,7 @@ void HomeScreen::rebuild_resume() {
     resume_rail_->set_visible(!resume_.empty());
     resume_rail_->set_items(resume_.size(), [this](Ui &, size_t i) {
         const auto &r = resume_[i];
-        auto card = std::make_unique<Card>(r.show.name, r.show.poster_url, r.episode.name);
+        auto card = std::make_unique<PosterCard>(r.show.name, r.show.poster_url, r.episode.name);
         card->image_aspect = 9.0f / 16.0f;
         return card;
     });
@@ -308,13 +308,6 @@ void HomeScreen::update(Ui &ui, float dt) {
         pending_.pop_front();
         request_section(ui, index);
     }
-    if (ui.now_ms() - last_clock_ms_ > 10000) {
-        last_clock_ms_ = ui.now_ms();
-        const std::time_t t = std::time(nullptr);
-        char buf[8];
-        std::strftime(buf, sizeof buf, "%H:%M", std::localtime(&t));
-        clock_->set_text(buf);
-    }
 }
 
 HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
@@ -340,7 +333,7 @@ void HomeScreen::rebuild_row(Row &row) {
     Row *raw = &row;
     row.rail->set_items(row.items.size(), [raw](Ui &, size_t i) {
         const auto &it = raw->items[i];
-        auto card = std::make_unique<Card>(it.name, it.poster_url, it.year > 0 ? std::to_string(it.year) : std::string());
+        auto card = std::make_unique<PosterCard>(it.name, it.poster_url, it.year > 0 ? std::to_string(it.year) : std::string());
         card->image_aspect = raw->horizontal ? 9.0f / 16.0f : 1.5f;
         return card;
     });

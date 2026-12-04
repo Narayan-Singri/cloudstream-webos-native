@@ -5,6 +5,7 @@
 #pragma once
 
 #include "runtime/runtime_types.hpp"
+#include "ui/widgets/glow.hpp"
 
 #include "wnk/ui/widgets.hpp"
 
@@ -20,6 +21,7 @@ class EpisodeRow : public wnk::ui::View {
  protected:
     void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+    void update(wnk::ui::Ui &ui, float dt) override;
     void draw(wnk::ui::Ui &ui) override;
     void draw_over(wnk::ui::Ui &ui) override;
 
@@ -28,6 +30,7 @@ class EpisodeRow : public wnk::ui::View {
     wnk::ui::Label *title_, *meta_, *plot_;
     wnk::ui::ClickHandler on_click_;
     float progress_ = 0;
+    glow::Effect glow_;
 };
 
 }  // namespace csweb::ui

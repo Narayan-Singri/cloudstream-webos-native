@@ -6,6 +6,7 @@
 // translucent circle with a plus.
 #pragma once
 
+#include "ui/widgets/glow.hpp"
 #include "ui/widgets/icons.hpp"
 
 #include "wnk/ui/anim.hpp"
@@ -29,6 +30,7 @@ class ProfileAvatar : public wnk::ui::View {
     wnk::Size measure_content(wnk::ui::Ui &ui, wnk::Size available) override;
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
     void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
+    void update(wnk::ui::Ui &ui, float dt) override;
     void draw(wnk::ui::Ui &ui) override;
     void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
 
@@ -42,6 +44,7 @@ class ProfileAvatar : public wnk::ui::View {
     wnk::ui::Tween grow_;
     float laid_out_scale_ = 1;
     IconView *badge_icon_ = nullptr;
+    glow::Effect glow_;
 };
 
 }  // namespace csweb::ui

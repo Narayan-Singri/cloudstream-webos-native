@@ -4,7 +4,9 @@
 #include "core/guard.hpp"
 #include "settings/preferences.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/pill_button.hpp"
+#include "ui/widgets/poster_card.hpp"
 #include "ui/widgets/top_bar.hpp"
 #include "ui/widgets/type_chips.hpp"
 #include "wnk/log.hpp"
@@ -35,7 +37,7 @@ SearchScreen::SearchScreen(app::Services &s) : Screen("Search"), s_(s) {
 
     // The search bar across the screen (issue #26: it felt small in a side column).
     auto &bar = content.add<wnk::ui::Row>(18);
-    field_ = &bar.add<TextField>("Search movies, shows, anime…");
+    field_ = &bar.add<GlowTextField>("Search movies, shows, anime…");
     field_->name = "search.field";
     field_->set_max_length(120);
     field_->set_width(Dim::fixed(1180));
@@ -350,7 +352,7 @@ void SearchScreen::search(Ui &, const std::string &raw) {
                     Group *raw = g.get();
                     g->rail->set_items(raw->items.size(), [raw](Ui &, size_t i) {
                         const auto &it = raw->items[i];
-                        auto card = std::make_unique<Card>(it.name, it.poster_url, it.year > 0 ? std::to_string(it.year) : std::string());
+                        auto card = std::make_unique<PosterCard>(it.name, it.poster_url, it.year > 0 ? std::to_string(it.year) : std::string());
                         card->image_aspect = 1.5f;
                         return card;
                     });

@@ -86,7 +86,6 @@ class HomeScreen : public wnk::ui::Screen {
     double requested_ms_ = 0;      // when the current source's rows were asked for
     bool first_row_logged_ = false;
     PillButton *provider_button_ = nullptr;
-    wnk::ui::Label *clock_ = nullptr;
     wnk::ui::Column *content_ = nullptr;
     wnk::ui::Column *hero_ = nullptr;
     wnk::ui::Label *hero_kicker_ = nullptr, *hero_title_ = nullptr, *hero_meta_ = nullptr, *hero_plot_ = nullptr;
@@ -108,7 +107,6 @@ class HomeScreen : public wnk::ui::Screen {
     core::Signal::Subscription library_sub_;
     core::Signal::Subscription profile_sub_;  // another profile: its home source
     core::Signal::Subscription plugins_sub_;
-    double last_clock_ms_ = -1e9;
     wnk::async::Lifetime life_;  // destroyed first: late runtime answers find the screen gone
 };
 

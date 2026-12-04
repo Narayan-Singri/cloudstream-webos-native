@@ -147,10 +147,13 @@ add_executable(csweb-tv
         src/ui/widgets/episode_row.cpp
         src/ui/widgets/glass.cpp
         src/ui/widgets/glass_dialog.cpp
+        src/ui/widgets/glow.cpp
+        src/ui/widgets/glow_controls.cpp
         src/ui/widgets/icons.cpp
         src/ui/widgets/nav_bar.cpp
         src/ui/widgets/pill_button.cpp
         src/ui/widgets/pin_pad.cpp
+        src/ui/widgets/poster_card.cpp
         src/ui/widgets/profile_avatar.cpp
         src/ui/widgets/quality_badge.cpp
         src/ui/widgets/seek_bar.cpp
@@ -293,11 +296,16 @@ if (WNK_BUILD_TESTS)
     add_test(NAME csweb.glass COMMAND csweb_test_glass)
 
     add_executable(csweb_test_pill_button tests/test_pill_button.cpp src/ui/widgets/pill_button.cpp src/ui/widgets/glass.cpp
-                   src/ui/widgets/icons.cpp src/ui/theme/theme.cpp)
+                   src/ui/widgets/glow.cpp src/ui/widgets/icons.cpp src/ui/theme/theme.cpp)
     target_include_directories(csweb_test_pill_button PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit" "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(csweb_test_pill_button PRIVATE wnk_app)
     target_compile_definitions(csweb_test_pill_button PRIVATE CSWEB_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_test(NAME csweb.pill_button COMMAND csweb_test_pill_button)
+
+    add_executable(csweb_test_glow tests/test_glow.cpp src/ui/widgets/glow.cpp src/ui/theme/theme.cpp)
+    target_include_directories(csweb_test_glow PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(csweb_test_glow PRIVATE wnk_app)
+    add_test(NAME csweb.glow COMMAND csweb_test_glow)
     add_executable(csweb_test_fallback_fonts tests/test_fallback_fonts.cpp)
     target_include_directories(csweb_test_fallback_fonts PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
     target_compile_definitions(csweb_test_fallback_fonts PRIVATE

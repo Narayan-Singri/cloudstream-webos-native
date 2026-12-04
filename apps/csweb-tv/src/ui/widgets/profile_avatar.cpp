@@ -21,6 +21,9 @@ ProfileAvatar::ProfileAvatar(std::string name, std::string initials, int colour,
     set_focusable(true);
     set_focus_ring(false);
     grow_.start(1, 1, 0, 0);
+    glow_.set_lift(4.0f);
+    glow_.set_expand(0.0f);  // grow_ already scales the avatar disc
+    glow_.set_shadow_alpha(0.85f);
 }
 
 ProfileAvatar &ProfileAvatar::set_badge(Badge b) {
@@ -66,6 +69,11 @@ void ProfileAvatar::on_focus_changed(Ui &ui, bool focused) {
     grow_.start(grow_.value(ui.now_ms()), focused ? kGrow : 1.0f, ui.now_ms(), 180);
 }
 
+void ProfileAvatar::update(Ui &ui, float dt) {
+    View::update(ui, dt);
+    glow_.update(*this, dt, ui.is_focused(this));
+}
+
 void ProfileAvatar::layout_content(Ui &ui, const wnk::Rect &c) {
     if (!badge_icon_) return;
     // Bottom right of the avatar, following its focus growth; the disc under it is drawn in draw().
@@ -84,20 +92,15 @@ void ProfileAvatar::draw(Ui &ui) {
     const float cx = f.x + f.w * 0.5f;
     const float cy = f.y + size_ * kGrow * 0.5f;
     const float d = size_ * s, rad = d * 0.5f;
-    if (focused) {
-        for (int i = 3; i >= 1; i--) {  // lifted: a soft shadow below
-            const float g = 6.0f * i;
-            r.fill_rect({cx - rad - g, cy - rad - g + 18, d + 2 * g, d + 2 * g}, ui.fade(theme::Color::hex(0x00000026)), rad + g);
-        }
-        r.fill_rect({cx - rad - 6, cy - rad - 6, d + 12, d + 12}, ui.fade(theme::kFocusFill), rad + 6);
-    }
     const wnk::Rect disc{cx - rad, cy - rad, d, d};
+    glow_.draw_under(ui, disc, rad);
     if (colour_ < 0) {
         r.fill_rect(disc, ui.fade(focused ? theme::Color::hex(0x2A3040FF) : theme::Color::hex(0x1A1E28FF)), rad);
         r.stroke_rect(disc, ui.fade(theme::Color::hex(0xFFFFFF4D)), 2, rad);
     } else {
         r.fill_rect(disc, ui.fade(theme::avatar_colour(colour_)), rad);
     }
+    glow_.draw_over(ui, disc, rad);
     const wnk::render::TextStyle ts{ui.theme().bold, size_ * 0.36f * s, ui.fade(theme::kText)};
     const float tw = r.measure_text(ts, initials_);
     r.draw_text(ts, {cx - tw * 0.5f, cy - r.line_height(ts) * 0.5f + r.ascent(ts)}, initials_);

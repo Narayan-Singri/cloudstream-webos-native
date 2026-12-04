@@ -19,12 +19,12 @@ wnk::ui::Theme make_kit_theme() {
     t.text_muted = kTextMuted;
     t.text_disabled = Color::hex(0x5D6474FF);
     t.accent = kAccent;
-    t.focus_ring = kFocusFill;  // white ring, as in the designs
+    t.focus_ring = wnk::render::kTransparent;
     t.scrim = Color::hex(0x05060ACC);
     t.placeholder = kPlaceholder;
     t.radius = kRadius;
-    t.ring_width = 4;
-    t.ring_gap = 6;
+    t.ring_width = 0.0f;
+    t.ring_gap = 0.0f;
     t.text_size = kBody;
     t.small_size = kCaption;
     t.title_size = kTitle;

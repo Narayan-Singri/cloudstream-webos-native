@@ -6,6 +6,7 @@
 #pragma once
 
 #include "ui/widgets/glass.hpp"
+#include "ui/widgets/glow_controls.hpp"
 
 #include "wnk/ui/navigation.hpp"
 
@@ -23,6 +24,7 @@ class GlassDialog : public wnk::ui::Dialog {
     static constexpr float kContentWidth = kPanelWidth - 2 * kPadding;
     static constexpr float content_width(float panel_width) { return panel_width - 2 * kPadding; }
     void set_panel_width(float width);
+    GlowButton &add_button(std::string text, wnk::ui::ClickHandler on_click = {});
 
  protected:
     void draw(wnk::ui::Ui &ui) override;

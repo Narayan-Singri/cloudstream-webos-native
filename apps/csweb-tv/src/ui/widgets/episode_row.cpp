@@ -10,8 +10,11 @@ using namespace wnk::ui;
 EpisodeRow::EpisodeRow(const runtime::Episode &ep, std::string fallback_image, ClickHandler on_click)
     : on_click_(std::move(on_click)) {
     set_focusable(true);
-    set_focus_ring(true, 20);
+    set_focus_ring(false);
     radius_ = 20;
+    glow_.set_lift(0.0f);
+    glow_.set_expand(0.0f);
+    glow_.set_shadow_alpha(0.0f);
     still_ = &add<ImageView>(ep.poster_url.empty() ? std::move(fallback_image) : ep.poster_url);
     still_->set_background(theme::kPlaceholder, 12);
     std::string head = ep.episode > 0 ? "E" + std::to_string(ep.episode) + "   " : std::string();
@@ -52,11 +55,21 @@ bool EpisodeRow::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
     return true;
 }
 
+void EpisodeRow::update(Ui &ui, float dt) {
+    View::update(ui, dt);
+    glow_.update(*this, dt, ui.is_focused(this));
+}
+
 void EpisodeRow::draw(Ui &ui) {
-    if (ui.is_focused(this)) ui.renderer().fill_rect(frame(), ui.fade(theme::kSurfaceRaised), radius_);
+    glow_.draw_under(ui, frame(), radius_);
+    const float t = glow_.progress();
+    if (t > 0.001f) {
+        ui.renderer().fill_rect(glow_.expanded(frame()), ui.fade(theme::kSurfaceRaised.with_alpha(theme::kSurfaceRaised.a * t)), radius_);
+    }
 }
 
 void EpisodeRow::draw_over(Ui &ui) {
+    glow_.draw_over(ui, frame(), radius_);
     if (progress_ <= 0) return;
     const wnk::Rect s = still_->frame();
     const wnk::Rect track{s.x + 10, s.y + s.h - 14, s.w - 20, 6};

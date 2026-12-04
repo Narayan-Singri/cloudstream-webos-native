@@ -3,6 +3,7 @@
 
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/pill_button.hpp"
 
 #include "wnk/log.hpp"
@@ -70,7 +71,7 @@ void ProviderTestScreen::start() {
             },
             [this](runtime::RuntimeClient::RequestId id) { s_.runtime->cancel(id); }, [this] { refresh(); }, rd());
         const size_t index = tests_.size();
-        auto &row = list_->add<ValueRow>(p.name, "", [this, index](Ui &ui) { show_log(ui, index); });
+        auto &row = list_->add<GlowValueRow>(p.name, "", [this, index](Ui &ui) { show_log(ui, index); });
         row.name = "tests.provider." + std::to_string(index);
         rows_.push_back(&row);
         tests_.push_back(std::move(t));

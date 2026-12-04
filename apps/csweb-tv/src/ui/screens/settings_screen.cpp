@@ -9,6 +9,7 @@
 #include "ui/dialogs/multi_select.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/top_bar.hpp"
 
 #include "wnk/ui/forms.hpp"
@@ -125,30 +126,30 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
     list.set_width(Dim::fixed(1200));
     auto *st = s_.settings;
 
-    first_ = &list.add<ValueRow>("Extensions", "Repositories and plugins", [this](Ui &ui) { s_.router->open_extensions(ui); });
+    first_ = &list.add<GlowValueRow>("Extensions", "Repositories and plugins", [this](Ui &ui) { s_.router->open_extensions(ui); });
     first_->name = "settings.extensions";
 
     section(list, "Profiles");
-    profiles_ = &list.add<ValueRow>("Profiles", "", [this](Ui &ui) { s_.router->open_profiles(ui); });
+    profiles_ = &list.add<GlowValueRow>("Profiles", "", [this](Ui &ui) { s_.router->open_profiles(ui); });
     profiles_->name = "settings.profiles";
-    list.add<Toggle>("Choose a profile at start", !st->get_bool(settings::kSkipProfileSelect, false), [st](Ui &, bool on) {
+    list.add<GlowToggle>("Choose a profile at start", !st->get_bool(settings::kSkipProfileSelect, false), [st](Ui &, bool on) {
         st->set(settings::kSkipProfileSelect, !on);
     }).set_description("With more than one profile; a profile with a PIN always asks").name = "settings.profile_start";
 
     section(list, "Providers");
-    langs_ = &list.add<ValueRow>("Provider languages", "", [this](Ui &ui) { choose_languages(ui); });
+    langs_ = &list.add<GlowValueRow>("Provider languages", "", [this](Ui &ui) { choose_languages(ui); });
     langs_->name = "settings.langs";
-    media_ = &list.add<ValueRow>("Preferred media", "", [this](Ui &ui) { choose_media(ui); });
+    media_ = &list.add<GlowValueRow>("Preferred media", "", [this](Ui &ui) { choose_media(ui); });
     media_->set_description("Which sources Home and Search use");
     media_->name = "settings.media";
-    list.add<ValueRow>("Test extensions", "", [this](Ui &ui) { s_.router->open_provider_tests(ui); }).name = "settings.tests";
+    list.add<GlowValueRow>("Test extensions", "", [this](Ui &ui) { s_.router->open_provider_tests(ui); }).name = "settings.tests";
 
     section(list, "Network");
     {
         // SettingsGeneral: "DNS over HTTPS — Useful for bypassing ISP blocks"; applied at once (initClient).
         std::vector<std::string> names;
         for (const auto &d : settings::dns_choices()) names.push_back(d.name);
-        auto &c = list.add<Choice>("DNS over HTTPS", names, settings::dns_index(settings::dns_value(*st)),
+        auto &c = list.add<GlowChoice>("DNS over HTTPS", names, settings::dns_index(settings::dns_value(*st)),
                                    [this, st](Ui &, int i) {
                                        const int v = settings::dns_choices()[static_cast<size_t>(i)].value;
                                        st->set(settings::kDns, v);
@@ -160,7 +161,7 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
 
     // Not in CloudStream: videos some services send only to viewers in their country (JioTV: HTTP 451
     // elsewhere) go through a proxy there, per provider: a free public one or the user's own.
-    proxies_ = &list.add<ValueRow>("Proxies", "", [this](Ui &ui) { open_proxies(ui); });
+    proxies_ = &list.add<GlowValueRow>("Proxies", "", [this](Ui &ui) { open_proxies(ui); });
     proxies_->set_description("Per provider: send its videos through a free proxy in a chosen country, or your own "
                               "proxy server. Free proxies are slow and change often, and their operators can see "
                               "which sites you reach");
@@ -176,13 +177,13 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
             names.push_back(runtime::quality_label(q));
             if (q == cur) sel = static_cast<int>(i);
         }
-        auto &c = list.add<Choice>("Preferred quality", names, sel, [st](Ui &, int i) {
+        auto &c = list.add<GlowChoice>("Preferred quality", names, sel, [st](Ui &, int i) {
             st->set(settings::kQualityPref, settings::quality_choices()[static_cast<size_t>(i)]);
         });
         c.set_description("Highest resolution picked from adaptive streams");
         c.name = "settings.quality";
     }
-    list.add<Toggle>("Prefer Dolby Vision", settings::prefer_dolby_vision(*st), [st](Ui &, bool on) {
+    list.add<GlowToggle>("Prefer Dolby Vision", settings::prefer_dolby_vision(*st), [st](Ui &, bool on) {
         st->set(settings::kPreferDolbyVision, on);
     }).set_description(s_.device.dolby_vision == true
                            ? "Prioritize Dolby Vision streams (supported by this TV)"
@@ -190,7 +191,7 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
                                   ? "Prioritize Dolby Vision streams (not supported by this TV display)"
                                   : "Prioritize Dolby Vision streams when available"))
       .name = "settings.dolby_vision";
-    list.add<Toggle>("Prefer Dolby Atmos", settings::prefer_dolby_atmos(*st), [st](Ui &, bool on) {
+    list.add<GlowToggle>("Prefer Dolby Atmos", settings::prefer_dolby_atmos(*st), [st](Ui &, bool on) {
         st->set(settings::kPreferDolbyAtmos, on);
     }).set_description(s_.device.dolby_atmos == true
                            ? "Enable immersive audio pass-through (supported by this TV)"
@@ -198,13 +199,13 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
                                   ? "Enable immersive audio pass-through (not supported by this TV)"
                                   : "Enable immersive audio pass-through when available"))
       .name = "settings.dolby_atmos";
-    list.add<Toggle>("Autoplay next episode", st->get_bool(settings::kAutoplayNext, true), [st](Ui &, bool on) {
+    list.add<GlowToggle>("Autoplay next episode", st->get_bool(settings::kAutoplayNext, true), [st](Ui &, bool on) {
         st->set(settings::kAutoplayNext, on);
     }).name = "settings.autoplay";
-    list.add<Choice>("Seek time with controls shown", seek_options(), seek_index(st->get_int(settings::kSeekOn, 10)),
+    list.add<GlowChoice>("Seek time with controls shown", seek_options(), seek_index(st->get_int(settings::kSeekOn, 10)),
                      [st](Ui &, int i) { st->set(settings::kSeekOn, kSeekValues[i]); })
         .name = "settings.seek_on";
-    list.add<Choice>("Seek time with controls hidden", seek_options(), seek_index(st->get_int(settings::kSeekOff, 10)),
+    list.add<GlowChoice>("Seek time with controls hidden", seek_options(), seek_index(st->get_int(settings::kSeekOff, 10)),
                      [st](Ui &, int i) { st->set(settings::kSeekOff, kSeekValues[i]); })
         .name = "settings.seek_off";
 
@@ -217,7 +218,7 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
             names.push_back(settings::subtitle_languages()[i].name);
             if (settings::subtitle_languages()[i].tag == cur) sel = static_cast<int>(i);
         }
-        auto &c = list.add<Choice>("Auto-select language", names, sel, [st](Ui &, int i) {
+        auto &c = list.add<GlowChoice>("Auto-select language", names, sel, [st](Ui &, int i) {
             st->set(settings::kSubtitleLang, settings::subtitle_languages()[static_cast<size_t>(i)].tag);
         });
         c.set_description("Subtitles in this language turn on when a video has them");
@@ -228,28 +229,28 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
             sizes.push_back(std::to_string(kSubtitleSizes[i]) + " %");
             if (kSubtitleSizes[i] == st->get_int(settings::kSubtitleSize, 100)) size_sel = i;
         }
-        list.add<Choice>("Text size", sizes, size_sel, [st](Ui &, int i) { st->set(settings::kSubtitleSize, kSubtitleSizes[i]); })
+        list.add<GlowChoice>("Text size", sizes, size_sel, [st](Ui &, int i) { st->set(settings::kSubtitleSize, kSubtitleSizes[i]); })
             .name = "settings.sub_size";
-        list.add<Toggle>("Dark box behind the text", st->get_bool(settings::kSubtitleBox, false), [st](Ui &, bool on) {
+        list.add<GlowToggle>("Dark box behind the text", st->get_bool(settings::kSubtitleBox, false), [st](Ui &, bool on) {
             st->set(settings::kSubtitleBox, on);
         }).name = "settings.sub_box";
     }
 
     section(list, "Layout");
-    list.add<Toggle>("Show cast in details", st->get_bool(settings::kShowCast, true), [st](Ui &, bool on) {
+    list.add<GlowToggle>("Show cast in details", st->get_bool(settings::kShowCast, true), [st](Ui &, bool on) {
         st->set(settings::kShowCast, on);
     }).name = "settings.cast";
 
     section(list, "Search");
-    list.add<ValueRow>("Clear search history", "", [st](Ui &ui) {
+    list.add<GlowValueRow>("Clear search history", "", [st](Ui &ui) {
         st->set(settings::kSearchHistory, "[]");
         ui.toast("Search history cleared.");
     }).name = "settings.clear_history";
     // SettingsUIScreen: "Search Suggestions — Show search suggestions while typing", on by default.
-    list.add<Toggle>("Search suggestions while typing", st->get_bool(settings::kSearchSuggestions, true),
+    list.add<GlowToggle>("Search suggestions while typing", st->get_bool(settings::kSearchSuggestions, true),
                      [st](Ui &, bool on) { st->set(settings::kSearchSuggestions, on); })
         .name = "settings.search_suggestions";
-    list.add<ValueRow>("Clear watch history", "Continue Watching", [this](Ui &ui) {
+    list.add<GlowValueRow>("Clear watch history", "Continue Watching", [this](Ui &ui) {
         confirm_clear_watch_history(ui, s_);
     }).name = "settings.clear_watch_history";
 
@@ -341,7 +342,7 @@ void SettingsScreen::open_proxies(Ui &ui, const std::string &focus) {
     if (names.empty()) list.add<Label>("No providers are loaded.");
     for (const auto &name : names) {
         const auto it = rules.find(name);
-        auto &row = list.add<ValueRow>(name, it == rules.end() ? "Direct" : rule_label(it->second), [this, dlg, name](Ui &u) {
+        auto &row = list.add<GlowValueRow>(name, it == rules.end() ? "Direct" : rule_label(it->second), [this, dlg, name](Ui &u) {
             dlg->dismiss(u);
             open_proxy_rule(u, name);
         });
@@ -389,7 +390,7 @@ void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, co
                                            "The proxy's address with its port, like socks5://1.2.3.4:1080 or "
                                            "1.2.3.4:8080 (HTTP). Login only if it needs one.");
     Dialog *dlg = d.get();
-    auto &addr = d->body().add<TextField>("socks5://host:port or host:port");
+    auto &addr = d->body().add<GlowTextField>("socks5://host:port or host:port");
     addr.set_width(Dim::fixed(800));
     addr.name = "proxy.mine.address";
     if (cur.type == settings::ProxyRule::Type::Personal) {
@@ -398,10 +399,10 @@ void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, co
         std::string scheme = cur.url.substr(0, cur.url.find("://") + 3);
         addr.set_text(scheme + net::proxy_label(cur.url));
     }
-    auto &user = d->body().add<TextField>("Username (optional)");
+    auto &user = d->body().add<GlowTextField>("Username (optional)");
     user.set_width(Dim::fixed(800));
     user.name = "proxy.mine.user";
-    auto &pass = d->body().add<TextField>("Password (optional)");
+    auto &pass = d->body().add<GlowTextField>("Password (optional)");
     pass.set_width(Dim::fixed(800));
     pass.set_password(true);
     pass.name = "proxy.mine.password";

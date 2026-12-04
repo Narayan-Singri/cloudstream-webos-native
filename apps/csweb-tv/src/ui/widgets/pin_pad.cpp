@@ -2,6 +2,7 @@
 #include "ui/widgets/pin_pad.hpp"
 
 #include "ui/theme/theme.hpp"
+#include "ui/widgets/glow.hpp"
 
 #include <algorithm>
 
@@ -18,6 +19,9 @@ class Key : public Button {
     Key(std::string text, ClickHandler on_click) : Button(std::move(text), std::move(on_click)) {
         set_focus_ring(false);
         set_padding({});
+        glow_.set_lift(0.0f);
+        glow_.set_expand(0.0f);
+        glow_.set_shadow_alpha(0.0f);
     }
 
  protected:
@@ -25,15 +29,24 @@ class Key : public Button {
         const wnk::render::TextStyle s{ui.theme().bold, 32, theme::kText};
         return {std::max(96.0f, ui.renderer().measure_text(s, text()) + 48), 80};
     }
+    void update(Ui &ui, float dt) override {
+        Button::update(ui, dt);
+        glow_.update(*this, dt, ui.is_focused(this));
+    }
     void draw(Ui &ui) override {
         auto &r = ui.renderer();
         const wnk::Rect f = frame();
+        glow_.draw_under(ui, f, 16);
         const bool focused = ui.is_focused(this);
         r.fill_rect(f, ui.fade(focused ? theme::kFocusFill : theme::Color::hex(0xFFFFFF14)), 16);
         const wnk::render::TextStyle s{ui.theme().bold, 32, ui.fade(focused ? theme::kOnFocus : theme::kText)};
         const float w = r.measure_text(s, text());
         r.draw_text(s, {f.x + (f.w - w) * 0.5f, f.y + (f.h - r.line_height(s)) * 0.5f + r.ascent(s)}, text());
     }
+    void draw_over(Ui &ui) override { glow_.draw_over(ui, frame(), 16); }
+
+ private:
+    glow::Effect glow_;
 };
 
 class Dots : public View {

@@ -2,6 +2,7 @@
 #include "ui/dialogs/multi_select.hpp"
 
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/glow_controls.hpp"
 
 #include "wnk/ui/forms.hpp"
 #include "wnk/ui/navigation.hpp"
@@ -22,7 +23,7 @@ void show_multi_select(Ui &ui, const std::string &title, const std::vector<std::
     auto &list = scroll.add<Column>(6);
     View *first = nullptr;
     for (size_t i = 0; i < options.size(); i++) {
-        auto &t = list.add<Toggle>(options[i], checked.count(i) != 0, [state, i](Ui &, bool on) {
+        auto &t = list.add<GlowToggle>(options[i], checked.count(i) != 0, [state, i](Ui &, bool on) {
             if (on) state->insert(i);
             else state->erase(i);
         });
@@ -49,7 +50,7 @@ void show_single_select(Ui &ui, const std::string &title, const std::vector<std:
     auto &list = scroll.add<Column>(6);
     View *current = nullptr;
     for (size_t i = 0; i < options.size(); i++) {
-        auto &b = list.add<Button>(options[i], [dlg, on_pick, i](Ui &u) {
+        auto &b = list.add<GlowButton>(options[i], [dlg, on_pick, i](Ui &u) {
             dlg->dismiss(u);
             if (on_pick) on_pick(u, i);
         });
