@@ -127,12 +127,15 @@ void publish(wnk::ui::Ui &ui, const Under &under) {
 Style panel_style() {
     Style s;
     s.tint = theme::Color::hex(0x10131AFF);
+    s.tint_alpha = 0.44f;
+    s.ground_alpha = 0.38f;
     return s;
 }
 
 Style chip_style() {
     Style s = panel_style();
-    s.tint_alpha = 0.42f;
+    s.tint_alpha = 0.34f;
+    s.ground_alpha = 0.34f;
     s.shadow = false;
     return s;
 }

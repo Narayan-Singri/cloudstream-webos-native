@@ -20,13 +20,13 @@ SplashScreen::SplashScreen(std::function<void(Ui &)> done) : Screen("CloudStream
 
     // Decode the still frame synchronously (~10ms) so we cover ImageView's grey loading box
     // during the first ~0.35s while splash.webp decodes asynchronously.
-    std::string path = asset_url("brand/icon_smoke.png");
+    std::string path = asset_url("brand/splash_first.png");
     if (path.rfind("file://", 0) == 0) path = path.substr(7);
     std::ifstream in(path, std::ios::binary);
     if (in) {
         std::ostringstream ss;
         ss << in.rdbuf();
-        auto dec = wnk::image::decode_image(ss.str(), 548, 548);
+        auto dec = wnk::image::decode_image(ss.str(), 960, 548);
         if (dec.error == wnk::image::ImageError::None && dec.image) {
             still_w_ = dec.image->width;
             still_h_ = dec.image->height;
@@ -73,7 +73,7 @@ void SplashScreen::draw_over(Ui &ui) {
         still_tex_ = r.create_texture(still_w_, still_h_, still_rgba_.data());
     }
     if (still_tex_ != wnk::render::kNoTexture) {
-        const float w = 640.0f, h = 640.0f;
+        const float w = 960.0f, h = 548.0f;
         r.draw_image(still_tex_, {f.x + (f.w - w) * 0.5f, f.y + (f.h - h) * 0.5f, w, h}, ui.fade(wnk::render::kWhite));
     }
 }
