@@ -35,58 +35,88 @@ const wnk::Size kStillCell{theme::kStillW, theme::kStillH + 56};
 constexpr float kBannerH = 760;   // the featured banner, under the top bar
 constexpr float kTopClear = 200;  // the top bar's height plus a gap, when there is no banner
 
-// Shimmering skeleton matching the Home layout (hero banner + 2 poster rows).
+// Shimmering skeleton matching the app's dark navy palette and Home layout (no white/harsh 2-tone).
 class HomeSkeleton : public View {
  public:
-    HomeSkeleton() { set_width(Dim::fill()); }
+    explicit HomeSkeleton(const std::vector<library::Resume> &resume) : resume_(resume) { set_width(Dim::fill()); }
 
  protected:
     wnk::Size measure_content(Ui &, wnk::Size available) override {
-        return {available.w, kBannerH + 28.0f + 2.0f * (40.0f + 20.0f + theme::kPosterH + 56.0f)};
+        const float row1_h = resume_.empty() ? (theme::kPosterH + 106.0f) : (theme::kStillH + 106.0f);
+        const float row2_h = theme::kPosterH + 106.0f;
+        return {available.w, kBannerH + 36.0f + row1_h + row2_h};
     }
 
     void draw(Ui &ui) override {
         auto &r = ui.renderer();
         const wnk::Rect f = frame();
         const float now = static_cast<float>(ui.now_ms());
-        auto pulse = [&](const wnk::Rect &rect, float radius, float phase = 0.0f) {
-            const float a = 0.34f + 0.22f * (0.5f + 0.5f * std::sin(now * 0.0045f - phase));
-            r.fill_rect(rect, ui.fade(theme::kPlaceholder.with_alpha(a)), radius);
+        const wnk::render::Color base = theme::kPlaceholder;  // 0x232836FF: muted slate-navy on kBackground
+        auto pulse = [&](const wnk::Rect &rect, float radius) {
+            const float phase = rect.x * 0.0020f + rect.y * 0.0010f;
+            const float a = 0.52f + 0.28f * (0.5f + 0.5f * std::sin(now * 0.0038f - phase));
+            r.fill_rect(rect, ui.fade(base.with_alpha(a)), radius);
         };
 
-        // Hero banner skeleton
-        r.fill_rect({f.x, f.y, f.w, kBannerH}, ui.fade(theme::kSurface.with_alpha(0.55f)), 0);
+        // Soft ambient hero tint that naturally fades into kBackground at the bottom (no hard seam).
+        const wnk::render::Color hero_tint = theme::Color::hex(0x161B28FF);
+        constexpr float kFadeH = 260.0f;
+        const float solid_h = std::max(0.0f, kBannerH - kFadeH);
+        if (solid_h > 0.0f) {
+            r.fill_rect({f.x, f.y, f.w, solid_h}, ui.fade(hero_tint.with_alpha(0.65f)), 0);
+        }
+        constexpr int kFadeSteps = 16;
+        const float step_h = kFadeH / static_cast<float>(kFadeSteps);
+        for (int i = 0; i < kFadeSteps; ++i) {
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kFadeSteps);
+            const float smooth = (1.0f - t) * (1.0f - t);
+            r.fill_rect({f.x, f.y + solid_h + i * step_h, f.w, step_h + 0.5f},
+                        ui.fade(hero_tint.with_alpha(0.65f * smooth)), 0);
+        }
+
+        // Hero skeleton blocks (kicker, title, meta, 3 plot lines, pill + circle buttons)
         const float hx = f.x + theme::kSafeX;
         float hy = f.y + kBannerH - 56.0f;
-        hy -= 72.0f;
-        pulse({hx, hy, 180.0f, 72.0f}, 36.0f, 0.2f);
-        pulse({hx + 198.0f, hy, 72.0f, 72.0f}, 36.0f, 0.4f);
-        hy -= 32.0f + 22.0f;
-        pulse({hx, hy, 620.0f, 22.0f}, 11.0f, 0.5f);
-        hy -= 10.0f + 22.0f;
-        pulse({hx, hy, 760.0f, 22.0f}, 11.0f, 0.3f);
-        hy -= 18.0f + 22.0f;
-        pulse({hx, hy, 320.0f, 22.0f}, 11.0f, 0.2f);
+        hy -= 66.0f;
+        pulse({hx, hy, 176.0f, 66.0f}, 33.0f);
+        pulse({hx + 194.0f, hy, 66.0f, 66.0f}, 33.0f);
+        hy -= 26.0f + 14.0f;
+        pulse({hx, hy, 660.0f, 14.0f}, 7.0f);
+        hy -= 10.0f + 14.0f;
+        pulse({hx, hy, 730.0f, 14.0f}, 7.0f);
+        hy -= 10.0f + 14.0f;
+        pulse({hx, hy, 760.0f, 14.0f}, 7.0f);
+        hy -= 18.0f + 16.0f;
+        pulse({hx, hy, 290.0f, 16.0f}, 8.0f);
         hy -= 18.0f + 54.0f;
-        pulse({hx, hy, 520.0f, 54.0f}, 12.0f, 0.1f);
-        hy -= 18.0f + 18.0f;
-        pulse({hx, hy, 180.0f, 18.0f}, 9.0f, 0.0f);
+        pulse({hx, hy, 280.0f, 54.0f}, 12.0f);
+        hy -= 18.0f + 16.0f;
+        pulse({hx, hy, 190.0f, 16.0f}, 8.0f);
 
-        // Two poster row skeletons
         float ry = f.y + kBannerH + 36.0f;
-        for (int row = 0; row < 2; ++row) {
-            pulse({hx, ry, 240.0f, 30.0f}, 10.0f, row * 0.4f);
-            ry += 50.0f;
+        auto draw_row = [&](float card_w, float card_h, bool with_chip) {
+            pulse({hx, ry, with_chip ? 220.0f : 340.0f, 26.0f}, 10.0f);
+            if (with_chip) pulse({hx + 240.0f, ry - 4.0f, 130.0f, 34.0f}, 17.0f);
+            ry += 48.0f;
             for (int col = 0; col < 7; ++col) {
-                const float cx = hx + col * (theme::kPosterW + 28.0f);
+                const float cx = hx + col * (card_w + 28.0f);
                 if (cx >= f.right()) break;
-                const float phase = row * 0.5f + col * 0.28f;
-                pulse({cx, ry, theme::kPosterW, theme::kPosterH}, theme::kRadius, phase);
-                pulse({cx, ry + theme::kPosterH + 14.0f, theme::kPosterW * 0.72f, 20.0f}, 8.0f, phase + 0.15f);
+                pulse({cx, ry, card_w, card_h}, theme::kRadius);
+                pulse({cx, ry + card_h + 14.0f, card_w * 0.62f, 14.0f}, 7.0f);
             }
-            ry += theme::kPosterH + 76.0f;
+            ry += card_h + 62.0f;
+        };
+
+        if (!resume_.empty()) {
+            draw_row(theme::kStillW, theme::kStillH, true);
+        } else {
+            draw_row(theme::kPosterW, theme::kPosterH, false);
         }
+        draw_row(theme::kPosterW, theme::kPosterH, false);
     }
+
+ private:
+    const std::vector<library::Resume> &resume_;
 };
 }  // namespace
 
@@ -111,7 +141,7 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     hero_->set_align(Align::Start, Align::End);
     hero_->set_justify(Align::End);
 
-    skeleton_ = &page.add<HomeSkeleton>();
+    skeleton_ = &page.add<HomeSkeleton>(resume_);
     skeleton_->set_visible(false);
 
     content_ = &page.add<Column>(28);
