@@ -322,6 +322,7 @@ public final class CompatTest {
         uri();
         json();
         prefs();
+        systemServices();
         missingPlatform();
         tlsSessions();  // last: it changes the JVM's provider list
         System.out.println("compat tests: " + passed + " passed, " + failed + " failed");
@@ -808,5 +809,23 @@ public final class CompatTest {
         q.registerOnSharedPreferenceChangeListener((sp, key) -> seen[0] = key);
         q.edit().putString("z", "1").apply();
         eq("listener", "z", seen[0]);
+    }
+
+    static void systemServices() throws Exception {
+        File dir = Files.createTempDirectory("csweb-svc").toFile();
+        HeadlessContext ctx = new HeadlessContext(dir, "test");
+        Object amObj = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE);
+        eq("ActivityManager present", true, amObj instanceof android.app.ActivityManager);
+        android.app.ActivityManager am = (android.app.ActivityManager) amObj;
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        eq("MemoryInfo totalMem > 0", true, mi.totalMem > 0);
+        eq("MemoryInfo availMem > 0", true, mi.availMem > 0 && mi.availMem <= mi.totalMem);
+        eq("not lowMemory", false, mi.lowMemory);
+        Object uiObj = ctx.getSystemService(android.content.Context.UI_MODE_SERVICE);
+        eq("UiModeManager present", true, uiObj instanceof android.app.UiModeManager);
+        android.app.UiModeManager ui = (android.app.UiModeManager) uiObj;
+        eq("TV mode", android.content.res.Configuration.UI_MODE_TYPE_TELEVISION, ui.getCurrentModeType());
+        eq("unknown service is null", null, ctx.getSystemService("unknown_service"));
     }
 }

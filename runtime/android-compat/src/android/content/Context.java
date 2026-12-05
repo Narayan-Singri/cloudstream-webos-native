@@ -8,6 +8,8 @@ import java.io.File;
 public abstract class Context {
     public static final int MODE_PRIVATE = 0;
     public static final String LAYOUT_INFLATER_SERVICE = "layout_inflater";
+    public static final String ACTIVITY_SERVICE = "activity";
+    public static final String UI_MODE_SERVICE = "uimode";
 
     public abstract SharedPreferences getSharedPreferences(String name, int mode);
 
@@ -43,6 +45,8 @@ public abstract class Context {
     }
 
     private static final android.content.pm.PackageManager PACKAGE_MANAGER = new android.content.pm.PackageManager();
+    private static final android.app.ActivityManager ACTIVITY_MANAGER = new android.app.ActivityManager();
+    private static final android.app.UiModeManager UI_MODE_MANAGER = new android.app.UiModeManager();
 
     /**
      * Only "open this web page" (ACTION_VIEW of an http or https link, a login page in plugin settings):
@@ -65,6 +69,8 @@ public abstract class Context {
 
     public Object getSystemService(String name) {
         if (LAYOUT_INFLATER_SERVICE.equals(name)) return android.view.LayoutInflater.from(this);
+        if (ACTIVITY_SERVICE.equals(name)) return ACTIVITY_MANAGER;
+        if (UI_MODE_SERVICE.equals(name)) return UI_MODE_MANAGER;
         return null;  // Android returns null for unknown services
     }
 }
