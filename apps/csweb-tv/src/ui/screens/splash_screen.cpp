@@ -63,7 +63,7 @@ void SplashScreen::update(Ui &ui, float dt) {
 }
 
 void SplashScreen::draw_over(Ui &ui) {
-    if (elapsed_ >= 0.35f || still_rgba_.empty()) return;
+    if (elapsed_ >= 0.70f || still_rgba_.empty()) return;
     auto &r = ui.renderer();
     const wnk::Rect f = frame();
     r.fill_rect(f, ui.fade(theme::Color::hex(0x000000FF)), 0);
