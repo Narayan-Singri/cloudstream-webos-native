@@ -61,6 +61,8 @@ class HomeScreen : public wnk::ui::Screen {
     void pick_hero();
     void show_hero(const runtime::Details &d);
     void set_banner(bool shown);
+    void show_skeleton(bool shown);
+    void maybe_finish_loading();
     void open_provider_picker(wnk::ui::Ui &ui);
     enum class StateAction { None, Extensions, ChooseSource };
     void set_state_text(const std::string &text, StateAction action);
@@ -77,9 +79,13 @@ class HomeScreen : public wnk::ui::Screen {
     std::vector<runtime::RuntimeClient::RequestId> requests_;
     std::vector<std::string> hero_seen_;
     bool hero_set_ = false;
+    bool hero_done_ = false;
+    bool hero_ready_ = false;
+    bool loading_ = false;
     mutable std::mt19937 rng_{std::random_device{}()};
 
     wnk::ui::View *banner_ = nullptr;  // the featured title: artwork with hero_ over it
+    wnk::ui::View *skeleton_ = nullptr;
     Backdrop *backdrop_ = nullptr;
     TopBar *top_ = nullptr;
     bool shown_ = false;

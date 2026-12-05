@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <set>
@@ -33,6 +34,60 @@ const wnk::Size kPosterCell{theme::kPosterW, theme::kPosterH + 56};
 const wnk::Size kStillCell{theme::kStillW, theme::kStillH + 56};
 constexpr float kBannerH = 760;   // the featured banner, under the top bar
 constexpr float kTopClear = 200;  // the top bar's height plus a gap, when there is no banner
+
+// Shimmering skeleton matching the Home layout (hero banner + 2 poster rows).
+class HomeSkeleton : public View {
+ public:
+    HomeSkeleton() { set_width(Dim::fill()); }
+
+ protected:
+    wnk::Size measure_content(Ui &, wnk::Size available) override {
+        return {available.w, kBannerH + 28.0f + 2.0f * (40.0f + 20.0f + theme::kPosterH + 56.0f)};
+    }
+
+    void draw(Ui &ui) override {
+        auto &r = ui.renderer();
+        const wnk::Rect f = frame();
+        const float now = static_cast<float>(ui.now_ms());
+        auto pulse = [&](const wnk::Rect &rect, float radius, float phase = 0.0f) {
+            const float a = 0.34f + 0.22f * (0.5f + 0.5f * std::sin(now * 0.0045f - phase));
+            r.fill_rect(rect, ui.fade(theme::kPlaceholder.with_alpha(a)), radius);
+        };
+
+        // Hero banner skeleton
+        r.fill_rect({f.x, f.y, f.w, kBannerH}, ui.fade(theme::kSurface.with_alpha(0.55f)), 0);
+        const float hx = f.x + theme::kSafeX;
+        float hy = f.y + kBannerH - 56.0f;
+        hy -= 72.0f;
+        pulse({hx, hy, 180.0f, 72.0f}, 36.0f, 0.2f);
+        pulse({hx + 198.0f, hy, 72.0f, 72.0f}, 36.0f, 0.4f);
+        hy -= 32.0f + 22.0f;
+        pulse({hx, hy, 620.0f, 22.0f}, 11.0f, 0.5f);
+        hy -= 10.0f + 22.0f;
+        pulse({hx, hy, 760.0f, 22.0f}, 11.0f, 0.3f);
+        hy -= 18.0f + 22.0f;
+        pulse({hx, hy, 320.0f, 22.0f}, 11.0f, 0.2f);
+        hy -= 18.0f + 54.0f;
+        pulse({hx, hy, 520.0f, 54.0f}, 12.0f, 0.1f);
+        hy -= 18.0f + 18.0f;
+        pulse({hx, hy, 180.0f, 18.0f}, 9.0f, 0.0f);
+
+        // Two poster row skeletons
+        float ry = f.y + kBannerH + 36.0f;
+        for (int row = 0; row < 2; ++row) {
+            pulse({hx, ry, 240.0f, 30.0f}, 10.0f, row * 0.4f);
+            ry += 50.0f;
+            for (int col = 0; col < 7; ++col) {
+                const float cx = hx + col * (theme::kPosterW + 28.0f);
+                if (cx >= f.right()) break;
+                const float phase = row * 0.5f + col * 0.28f;
+                pulse({cx, ry, theme::kPosterW, theme::kPosterH}, theme::kRadius, phase);
+                pulse({cx, ry + theme::kPosterH + 14.0f, theme::kPosterW * 0.72f, 20.0f}, 8.0f, phase + 0.15f);
+            }
+            ry += theme::kPosterH + 76.0f;
+        }
+    }
+};
 }  // namespace
 
 HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
@@ -55,6 +110,9 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     hero_->set_padding({theme::kSafeX, 0, 0, 56});
     hero_->set_align(Align::Start, Align::End);
     hero_->set_justify(Align::End);
+
+    skeleton_ = &page.add<HomeSkeleton>();
+    skeleton_->set_visible(false);
 
     content_ = &page.add<Column>(28);
     content_->set_width(Dim::fill());
@@ -81,7 +139,8 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     hero_info_->set_glow_enabled(false);
 
     state_ = &content_->add<Column>(24);
-    state_text_ = &state_->add<Label>("Loading plugins…", TextRole::Title);
+    state_->set_visible(false);
+    state_text_ = &state_->add<Label>("", TextRole::Title);
     state_text_->set_max_lines(3);
     state_button_ = &state_->add<PillButton>("Open extensions", "extensions", PillButton::Style::Primary, [this](Ui &ui) {
         if (state_action_ == StateAction::Extensions) s_.router->open_extensions(ui);
@@ -137,6 +196,7 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     rebuild_resume();
 
     rows_box_ = &content_->add<Column>(26);
+    rows_box_->set_visible(false);
 
     top_ = &add<TopBar>(*s_.router, app::Router::Tab::Home);
     top_->follow(&scroll);
@@ -185,8 +245,8 @@ void HomeScreen::update_because() {
                             const bool any = !because_items_.empty();
                             WNK_LOGI(kCat, "home: %zu recommendations after %s", because_items_.size(), show.name.c_str());
                             because_title_->set_text("Because you watched " + show.name);
-                            because_title_->set_visible(any);
-                            because_rail_->set_visible(any);
+                            because_title_->set_visible(any && !loading_);
+                            because_rail_->set_visible(any && !loading_);
                             because_rail_->set_items(because_items_.size(), [this](Ui &, size_t i) {
                                 const auto &it = because_items_[i];
                                 auto card = std::make_unique<PosterCard>(it.name, it.poster_url,
@@ -202,8 +262,8 @@ void HomeScreen::update_because() {
 void HomeScreen::rebuild_resume() {
     resume_ = s_.library->get().resume_list();
     update_because();
-    resume_title_->set_visible(!resume_.empty());
-    resume_rail_->set_visible(!resume_.empty());
+    resume_title_->set_visible(!resume_.empty() && !loading_);
+    resume_rail_->set_visible(!resume_.empty() && !loading_);
     resume_rail_->set_items(resume_.size(), [this](Ui &, size_t i) {
         const auto &r = resume_[i];
         auto card = std::make_unique<PosterCard>(r.show.name, r.show.poster_url, r.episode.name);
@@ -246,14 +306,55 @@ void HomeScreen::set_state_text(const std::string &text, StateAction action) {
     state_button_->set_icon(action == StateAction::Extensions ? "extensions" : "chevron-down");
 }
 
+void HomeScreen::show_skeleton(bool shown) {
+    loading_ = shown;
+    skeleton_->set_visible(shown);
+    if (shown) {
+        state_->set_visible(false);
+        banner_->set_visible(false);
+        rows_box_->set_visible(false);
+        resume_title_->set_visible(false);
+        resume_rail_->set_visible(false);
+        because_title_->set_visible(false);
+        because_rail_->set_visible(false);
+    } else {
+        content_->set_padding({theme::kSafeX, banner_->visible() ? 36.0f : kTopClear, theme::kSafeX, 80});
+        resume_title_->set_visible(!resume_.empty());
+        resume_rail_->set_visible(!resume_.empty());
+        because_title_->set_visible(!because_items_.empty() && !resume_.empty());
+        because_rail_->set_visible(!because_items_.empty() && !resume_.empty());
+    }
+}
+
+void HomeScreen::maybe_finish_loading() {
+    if (!loading_ || !requests_.empty() || !pending_.empty()) return;
+    if (rows_.empty()) {
+        show_skeleton(false);
+        set_state_text(provider_ + " returned nothing. Try again later or choose another source.", StateAction::ChooseSource);
+        return;
+    }
+    if (!hero_done_) {
+        if (!hero_set_) pick_hero();
+        if (hero_set_) return;
+        hero_done_ = true;
+        hero_ready_ = false;
+    }
+    show_skeleton(false);
+    set_state_text("", StateAction::None);
+    rows_box_->set_visible(true);
+    set_banner(hero_ready_);
+}
+
 void HomeScreen::refresh(Ui &ui) {
     update_because();  // the runtime or the show's plugin may have become ready
     if (s_.runtime->state() == runtime::RuntimeClient::State::Failed) {
+        show_skeleton(false);
         set_state_text("The plugin runtime could not start: " + s_.runtime->last_error(), StateAction::None);
         provider_button_->set_text("Source");
         return;
     }
     if (s_.plugins->installed().empty() && !s_.plugins->loading()) {
+        show_skeleton(false);
         set_state_text("No extensions installed yet. Add a repository, then install the plugins you want.",
                        StateAction::Extensions);
         provider_button_->set_text("Source");
@@ -261,10 +362,13 @@ void HomeScreen::refresh(Ui &ui) {
     }
     const std::string want = chosen_provider();
     if (want.empty() && s_.plugins->loading()) {
-        set_state_text("Loading plugins…", StateAction::None);  // the stored provider may still load
+        show_skeleton(true);
         return;
     }
-    if (want == provider_ && (!rows_.empty() || !requests_.empty() || !pending_.empty())) return;
+    if (want == provider_ && (!rows_.empty() || !requests_.empty() || !pending_.empty())) {
+        if (!loading_ && !rows_.empty()) set_state_text("", StateAction::None);
+        return;
+    }
     load(ui, want);
 }
 
@@ -274,20 +378,24 @@ void HomeScreen::load(Ui &ui, const std::string &provider) {
     rows_box_->clear_children();
     hero_seen_.clear();
     hero_set_ = false;
+    hero_done_ = false;
+    hero_ready_ = false;
     set_banner(false);
     backdrop_->set_url({});
     provider_ = provider;
     provider_button_->set_text(provider.empty() ? "Source: none" : provider);
     if (provider.empty()) {
+        show_skeleton(false);
         set_state_text("Choose the source shown here, or use Search.", StateAction::ChooseSource);
         return;
     }
     const runtime::Provider *p = s_.plugins->provider(provider);
     if (!p || !p->has_main_page || p->main_page.empty()) {
+        show_skeleton(false);
         set_state_text(provider + " has no home page. Choose another source, or use Search.", StateAction::ChooseSource);
         return;
     }
-    set_state_text("Loading " + provider + "…", StateAction::None);
+    show_skeleton(true);
     WNK_LOGI(kCat, "home: %s, %zu sections%s", provider.c_str(), p->main_page.size(), p->sequential_main_page ? " (sequential)" : "");
     const double now = ui.now_ms();
     requested_ms_ = now;
@@ -395,12 +503,7 @@ void HomeScreen::request_section(Ui &, int index) {
                 rebuild_row(row);
             }
             if (items > 0 && !hero_set_) pick_hero();
-            if (requests_.empty() && pending_.empty()) {
-                set_state_text(rows_.empty() ? provider_ + " returned nothing. Try again later or choose another source." : "",
-                               rows_.empty() ? StateAction::ChooseSource : StateAction::None);
-            } else if (!rows_.empty()) {
-                set_state_text("", StateAction::None);
-            }
+            maybe_finish_loading();
         }));
     if (*id != 0) requests_.push_back(*id);
 }
@@ -429,11 +532,20 @@ void HomeScreen::pick_hero() {
                             if (provider != provider_) return;
                             if (!ok || details->name.empty()) {
                                 hero_set_ = false;
-                                if (hero_seen_.size() < 5) pick_hero();  // try another item, a few times
+                                if (hero_seen_.size() < 5) {
+                                    pick_hero();  // try another item, a few times
+                                    return;
+                                }
+                                hero_done_ = true;
+                                hero_ready_ = false;
+                                maybe_finish_loading();
                                 return;
                             }
                             hero_item_ = item;
+                            hero_done_ = true;
+                            hero_ready_ = true;
                             show_hero(*details);
+                            maybe_finish_loading();
                         }));
 }
 
@@ -444,7 +556,7 @@ void HomeScreen::set_banner(bool shown) {
 }
 
 void HomeScreen::show_hero(const runtime::Details &d) {
-    set_banner(true);
+    if (!loading_) set_banner(true);
     hero_kicker_->set_text("FEATURED · " + provider_);
     hero_title_->set_text(d.name);
     std::string meta;
