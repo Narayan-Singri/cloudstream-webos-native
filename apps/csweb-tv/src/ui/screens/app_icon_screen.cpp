@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 
 namespace csweb::ui {
@@ -79,7 +80,11 @@ class AppIconTile : public View {
     void update(Ui &ui, float dt) override {
         View::update(ui, dt);
         depth_.update(*this, dt, ui.is_focused(this));
-        if (has_content_) apply_geometry(ui);
+        const float t = depth_.progress();
+        if (has_content_ && std::fabs(t - last_t_) > 0.0001f) {
+            last_t_ = t;
+            apply_geometry(ui);
+        }
     }
 
     void draw(Ui &ui) override {
@@ -135,6 +140,7 @@ class AppIconTile : public View {
     IconView *check_icon_ = nullptr;
     wnk::Rect last_content_{};
     bool has_content_ = false;
+    float last_t_ = -1.0f;
     glow::Effect depth_;
 };
 }  // namespace

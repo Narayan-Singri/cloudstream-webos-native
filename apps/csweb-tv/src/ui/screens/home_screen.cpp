@@ -357,8 +357,12 @@ void HomeScreen::show_skeleton(bool shown) {
 }
 
 void HomeScreen::maybe_finish_loading() {
-    if (!loading_ || !requests_.empty() || !pending_.empty()) return;
-    if (rows_.empty()) {
+    if (!loading_) return;
+    const bool all_done = requests_.empty() && pending_.empty();
+    // Reveal as soon as Hero + first 3 rows are ready (or all sections finished), so slow tail
+    // sections don't stall the skeleton for 15+ seconds.
+    if (!all_done && rows_.size() < 3) return;
+    if (all_done && rows_.empty()) {
         show_skeleton(false);
         set_state_text(provider_ + " returned nothing. Try again later or choose another source.", StateAction::ChooseSource);
         return;

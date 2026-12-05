@@ -28,6 +28,7 @@ class PosterCard : public wnk::ui::Card {
     wnk::Rect base_image_rect_{};
     bool has_base_rect_ = false;
     bool was_scaled_ = false;
+    float last_t_ = -1.0f;
     glow::Effect depth_;
 };
 

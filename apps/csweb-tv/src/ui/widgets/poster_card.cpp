@@ -3,6 +3,8 @@
 
 #include "ui/theme/theme.hpp"
 
+#include <cmath>
+
 namespace csweb::ui {
 
 using namespace wnk::ui;
@@ -49,7 +51,11 @@ void PosterCard::layout_content(Ui &ui, const wnk::Rect &content) {
 void PosterCard::update(Ui &ui, float dt) {
     Card::update(ui, dt);
     depth_.update(*this, dt, ui.is_focused(this));
-    apply_scale(ui);
+    const float t = depth_.progress();
+    if (std::fabs(t - last_t_) > 0.0001f) {
+        last_t_ = t;
+        apply_scale(ui);
+    }
 }
 
 void PosterCard::draw(Ui &ui) {
