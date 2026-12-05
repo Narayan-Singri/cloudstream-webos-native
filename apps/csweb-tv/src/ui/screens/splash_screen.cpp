@@ -73,7 +73,7 @@ void SplashScreen::draw_over(Ui &ui) {
         still_tex_ = r.create_texture(still_w_, still_h_, still_rgba_.data());
     }
     if (still_tex_ != wnk::render::kNoTexture) {
-        const float w = 548.0f, h = 548.0f;
+        const float w = 640.0f, h = 640.0f;
         r.draw_image(still_tex_, {f.x + (f.w - w) * 0.5f, f.y + (f.h - h) * 0.5f, w, h}, ui.fade(wnk::render::kWhite));
     }
 }
