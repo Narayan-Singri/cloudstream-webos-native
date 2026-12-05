@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/router.hpp"
 
+#include "ui/screens/app_icon_screen.hpp"
 #include "ui/screens/details_screen.hpp"
 #include "ui/screens/extensions_screen.hpp"
 #include "ui/screens/home_screen.hpp"
@@ -50,6 +51,10 @@ void Router::open_provider_tests(wnk::ui::Ui &ui) { nav_.push(ui, std::make_uniq
 
 void Router::open_profiles(wnk::ui::Ui &ui, bool startup, std::function<void(wnk::ui::Ui &)> then) {
     nav_.push(ui, std::make_unique<ui::ProfilesScreen>(s_, startup, std::move(then)));
+}
+
+void Router::open_app_icons(wnk::ui::Ui &ui) {
+    nav_.push(ui, std::make_unique<ui::AppIconScreen>(s_));
 }
 
 void Router::switch_profile(wnk::ui::Ui &ui, int key_index, bool back_home) {

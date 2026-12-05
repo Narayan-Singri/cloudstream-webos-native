@@ -260,6 +260,8 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
     runtime_ = &list.add<Label>("");
     runtime_->set_muted(true).set_max_lines(3);
     list.add<Label>(std::string("CSWeb TV ") + CSWEB_VERSION + " · runs CloudStream plugins on this TV").set_muted(true);
+    app_icon_ = &list.add<GlowValueRow>("Change app icon", "Smoke", [this](Ui &ui) { s_.router->open_app_icons(ui); });
+    app_icon_->name = "settings.app_icon";
     sub_ = s_.plugins_changed.subscribe([this] { refresh(); });
 }
 
@@ -287,6 +289,10 @@ void SettingsScreen::refresh() {
         else proxies_->set_value(std::to_string(rules.size()) + " providers");
     }
     profiles_->set_value(s_.profiles.current().name + (s_.profiles.all().size() > 1 ? " · " + std::to_string(s_.profiles.all().size()) + " profiles" : ""));
+    if (app_icon_) {
+        const std::string ic = s_.settings->get_string(settings::kAppIcon, "smoke");
+        app_icon_->set_value(ic == "interstellar" ? "Interstellar" : ic == "fog" ? "Fog" : "Smoke");
+    }
     const std::string home = s_.settings->get_string(settings::kHomeProvider);
     home_->set_text("Home source: " + (home.empty() ? std::string("none chosen") : home) + " (change it on Home)");
     std::string state;

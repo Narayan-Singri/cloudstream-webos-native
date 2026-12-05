@@ -131,6 +131,7 @@ add_executable(csweb-tv
         src/ui/dialogs/clear_watch_history.cpp
         src/ui/dialogs/multi_select.cpp
         src/ui/dialogs/plugin_dialog_host.cpp
+        src/ui/screens/app_icon_screen.cpp
         src/ui/screens/details_screen.cpp
         src/ui/screens/extensions_screen.cpp
         src/ui/screens/home_screen.cpp
@@ -278,7 +279,7 @@ wnk_add_webos_package(
         VENDOR "cloudstream-webos"
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/icon.png"
         LARGE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/largeIcon.png"
-        ICON_COLOR "#0B0D12"
+        ICON_COLOR "#000000"
         EXPECTED_NEEDED "${CMAKE_CURRENT_SOURCE_DIR}/packaging/expected-needed.txt"
         EXTRA_DIRS ${_csweb_extra_dirs}
         REQUIRED_PERMISSIONS database.operation

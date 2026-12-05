@@ -52,6 +52,7 @@ class Router {
     void replace_player(wnk::ui::Ui &ui, const PlayTarget &target);
     void open_extensions(wnk::ui::Ui &ui);
     void open_provider_tests(wnk::ui::Ui &ui);
+    void open_app_icons(wnk::ui::Ui &ui);
     // The profile picker; at start (`startup`) Back leaves the app and `then` runs once one is chosen.
     void open_profiles(wnk::ui::Ui &ui, bool startup = false, std::function<void(wnk::ui::Ui &)> then = {});
     // Makes `key_index` the current profile: its settings and library, Home reloaded (setAccount).

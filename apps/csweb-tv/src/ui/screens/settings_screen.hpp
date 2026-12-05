@@ -40,7 +40,8 @@ class SettingsScreen : public wnk::ui::Screen {
     void open_personal_proxy(wnk::ui::Ui &ui, const std::string &provider, const settings::ProxyRule &cur);
     app::Services &s_;
     wnk::ui::Label *runtime_ = nullptr, *home_ = nullptr;
-    wnk::ui::ValueRow *langs_ = nullptr, *media_ = nullptr, *profiles_ = nullptr, *proxies_ = nullptr;
+    wnk::ui::ValueRow *langs_ = nullptr, *media_ = nullptr, *profiles_ = nullptr, *proxies_ = nullptr,
+                      *app_icon_ = nullptr;
     wnk::ui::View *first_ = nullptr;
     bool shown_ = false;
     core::Signal::Subscription sub_;
