@@ -160,8 +160,7 @@ add_executable(csweb-tv
         src/ui/widgets/seek_bar.cpp
         src/ui/widgets/top_bar.cpp
         src/ui/widgets/type_chips.cpp)
-target_link_libraries(csweb-tv PRIVATE csweb_core csweb_player wnk_app wnk_media_ui
-                      $<$<TARGET_EXISTS:wnk_ffmpeg>:wnk_ffmpeg>)
+target_link_libraries(csweb-tv PRIVATE csweb_core csweb_player wnk_app wnk_media_ui)
 target_compile_definitions(csweb-tv PRIVATE CSWEB_VERSION="${CSWEB_VERSION}")
 # Host runs find the runtime in the repository (runtime/make_dist.py); the TV uses the packaged one.
 if (NOT WNK_WEBOS)
@@ -281,6 +280,7 @@ wnk_add_webos_package(
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/icon.png"
         LARGE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/largeIcon.png"
         ICON_COLOR "#000000"
+        EXTRA_FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/splash.png"
         EXPECTED_NEEDED "${CMAKE_CURRENT_SOURCE_DIR}/packaging/expected-needed.txt"
         EXTRA_DIRS ${_csweb_extra_dirs}
         REQUIRED_PERMISSIONS database.operation
