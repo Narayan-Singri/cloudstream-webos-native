@@ -177,7 +177,7 @@ void Application::on_start(wnk::app::Context &ctx) {
     nav_ = &ui.root().add<wnk::ui::Navigator>();
     router_ = std::make_unique<Router>(services_, *nav_);
     services_.router = router_.get();
-    nav_->push(ui, std::make_unique<ui::HomeScreen>(services_));
+    auto *home = static_cast<ui::HomeScreen *>(&nav_->push(ui, std::make_unique<ui::HomeScreen>(services_)));
 
     plugins_->start();
     runtime_->start();
@@ -203,9 +203,24 @@ void Application::on_start(wnk::app::Context &ctx) {
             });
         }
     }
-    // The splash over all of it (CloudStream's splash_background); it fades into the screen below.
+    // Mount SplashScreen as an overlay above nav_ so Home stays mounted and loads in parallel,
+    // then cross-fades cleanly without Navigator's horizontal slide.
     if (std::getenv("CSWEB_NO_SPLASH") == nullptr) {
-        nav_->push(ui, std::make_unique<ui::SplashScreen>([this](wnk::ui::Ui &u) { router_->back(u); }));
+        if (ui::SplashScreen::kDebugTiming) WNK_LOGI(kCat, "timing: app boot");
+        auto &splash = ui.root().add<ui::SplashScreen>(
+            ctx.pool(), ctx.dispatcher(),
+            [this, home] { return choosing_profile_ || home->is_ready(); },
+            [this, home, &ctx](wnk::ui::Ui &u) {
+                if (!choosing_profile_) home->focus_initial(u);
+                ctx.dispatcher().post([this, &ctx] {
+                    if (splash_) {
+                        ctx.ui().root().remove_child(splash_);
+                        splash_ = nullptr;
+                    }
+                });
+            });
+        splash_ = &splash;
+        ui.focus(&splash);
     }
     open_link(ui, ctx.launch().params_json);
 }

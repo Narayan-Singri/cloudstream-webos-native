@@ -34,6 +34,8 @@ class HomeScreen : public wnk::ui::Screen {
     explicit HomeScreen(app::Services &s);
     ~HomeScreen() override;
     void on_show(wnk::ui::Ui &ui) override;
+    bool is_ready() const { return ready_; }
+    void focus_initial(wnk::ui::Ui &ui);
 
  protected:
     void update(wnk::ui::Ui &ui, float dt) override;
@@ -82,6 +84,7 @@ class HomeScreen : public wnk::ui::Screen {
     bool hero_done_ = false;
     bool hero_ready_ = false;
     bool loading_ = false;
+    bool ready_ = false;
     mutable std::mt19937 rng_{std::random_device{}()};
 
     wnk::ui::View *banner_ = nullptr;  // the featured title: artwork with hero_ over it

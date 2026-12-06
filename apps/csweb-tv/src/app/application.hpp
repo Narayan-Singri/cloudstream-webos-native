@@ -49,6 +49,7 @@ class Application : public wnk::app::Delegate {
     void add_repository_from_link(wnk::ui::Ui &ui, const std::string &url);
 
     wnk::ui::Navigator *nav_ = nullptr;
+    wnk::ui::View *splash_ = nullptr;
     std::string pending_search_;  // a cloudstreamsearch:// query waiting for the plugins to load
     bool choosing_profile_ = false;  // the start-up profile picker is open
     std::string pending_repo_;    // a repository link waiting for the stored repositories to be read

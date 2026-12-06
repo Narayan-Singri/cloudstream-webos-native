@@ -242,6 +242,11 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
 
 HomeScreen::~HomeScreen() { cancel_requests(); }
 
+void HomeScreen::focus_initial(Ui &ui) {
+    if (banner_->visible() && hero_play_) ui.focus(hero_play_);
+    else if (top_) ui.focus(top_->current_tab());
+}
+
 void HomeScreen::on_show(Ui &ui) {
     Screen::on_show(ui);
     if (!shown_) ui.focus(top_->current_tab());  // not the profile button before it
@@ -363,6 +368,7 @@ void HomeScreen::maybe_finish_loading() {
     // sections don't stall the skeleton for 15+ seconds.
     if (!all_done && rows_.size() < 3) return;
     if (all_done && rows_.empty()) {
+        ready_ = true;
         show_skeleton(false);
         set_state_text(provider_ + " returned nothing. Try again later or choose another source.", StateAction::ChooseSource);
         return;
@@ -373,6 +379,7 @@ void HomeScreen::maybe_finish_loading() {
         hero_done_ = true;
         hero_ready_ = false;
     }
+    ready_ = true;
     show_skeleton(false);
     set_state_text("", StateAction::None);
     rows_box_->set_visible(true);
@@ -382,12 +389,14 @@ void HomeScreen::maybe_finish_loading() {
 void HomeScreen::refresh(Ui &ui) {
     update_because();  // the runtime or the show's plugin may have become ready
     if (s_.runtime->state() == runtime::RuntimeClient::State::Failed) {
+        ready_ = true;
         show_skeleton(false);
         set_state_text("The plugin runtime could not start: " + s_.runtime->last_error(), StateAction::None);
         provider_button_->set_text("Source");
         return;
     }
     if (s_.plugins->installed().empty() && !s_.plugins->loading()) {
+        ready_ = true;
         show_skeleton(false);
         set_state_text("No extensions installed yet. Add a repository, then install the plugins you want.",
                        StateAction::Extensions);
@@ -400,7 +409,10 @@ void HomeScreen::refresh(Ui &ui) {
         return;
     }
     if (want == provider_ && (!rows_.empty() || !requests_.empty() || !pending_.empty())) {
-        if (!loading_ && !rows_.empty()) set_state_text("", StateAction::None);
+        if (!loading_ && !rows_.empty()) {
+            ready_ = true;
+            set_state_text("", StateAction::None);
+        }
         return;
     }
     load(ui, want);
@@ -414,17 +426,20 @@ void HomeScreen::load(Ui &ui, const std::string &provider) {
     hero_set_ = false;
     hero_done_ = false;
     hero_ready_ = false;
+    ready_ = false;
     set_banner(false);
     backdrop_->set_url({});
     provider_ = provider;
     provider_button_->set_text(provider.empty() ? "Source: none" : provider);
     if (provider.empty()) {
+        ready_ = true;
         show_skeleton(false);
         set_state_text("Choose the source shown here, or use Search.", StateAction::ChooseSource);
         return;
     }
     const runtime::Provider *p = s_.plugins->provider(provider);
     if (!p || !p->has_main_page || p->main_page.empty()) {
+        ready_ = true;
         show_skeleton(false);
         set_state_text(provider + " has no home page. Choose another source, or use Search.", StateAction::ChooseSource);
         return;
