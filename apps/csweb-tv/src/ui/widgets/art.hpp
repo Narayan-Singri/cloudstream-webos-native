@@ -18,6 +18,10 @@ class Backdrop : public wnk::ui::View {
  public:
     explicit Backdrop(std::string url = {});
     void set_url(const std::string &url);
+    bool is_settled() const {
+        return image_->url().empty() || image_->state() == wnk::ui::ImageView::State::Ready ||
+               image_->state() == wnk::ui::ImageView::State::Failed;
+    }
     float left_strength = 0.92f;    // alpha at the left edge
     float left_extent = 0.75f;      // fraction of the width the left ramp covers
     float bottom_extent = 0.5f;     // fraction of the height the bottom ramp covers

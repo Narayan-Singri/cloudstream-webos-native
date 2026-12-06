@@ -160,7 +160,8 @@ add_executable(csweb-tv
         src/ui/widgets/seek_bar.cpp
         src/ui/widgets/top_bar.cpp
         src/ui/widgets/type_chips.cpp)
-target_link_libraries(csweb-tv PRIVATE csweb_core csweb_player wnk_app wnk_media_ui)
+target_link_libraries(csweb-tv PRIVATE csweb_core csweb_player wnk_app wnk_media_ui
+                      $<$<TARGET_EXISTS:wnk_webp>:wnk_webp>)
 target_compile_definitions(csweb-tv PRIVATE CSWEB_VERSION="${CSWEB_VERSION}")
 # Host runs find the runtime in the repository (runtime/make_dist.py); the TV uses the packaged one.
 if (NOT WNK_WEBOS)

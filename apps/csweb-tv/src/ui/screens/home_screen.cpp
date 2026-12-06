@@ -242,6 +242,15 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
 
 HomeScreen::~HomeScreen() { cancel_requests(); }
 
+bool HomeScreen::is_ready() const {
+    if (ready_) return true;
+    // Hero confirmed: hero API parsed OK, title ready, hero image decoded/settled, and >=1 rail loaded.
+    if (hero_ready_ && !rows_.empty() && backdrop_ && backdrop_->is_settled()) {
+        return true;
+    }
+    return false;
+}
+
 void HomeScreen::focus_initial(Ui &ui) {
     if (banner_->visible() && hero_play_) ui.focus(hero_play_);
     else if (top_) ui.focus(top_->current_tab());
@@ -379,11 +388,11 @@ void HomeScreen::maybe_finish_loading() {
         hero_done_ = true;
         hero_ready_ = false;
     }
-    ready_ = true;
     show_skeleton(false);
     set_state_text("", StateAction::None);
     rows_box_->set_visible(true);
     set_banner(hero_ready_);
+    if (!hero_ready_) ready_ = true;
 }
 
 void HomeScreen::refresh(Ui &ui) {
@@ -464,6 +473,10 @@ void HomeScreen::update(Ui &ui, float dt) {
         const int index = pending_.front().index;
         pending_.pop_front();
         request_section(ui, index);
+    }
+    if (hero_ready_ && !hero_img_logged_ && backdrop_ && backdrop_->is_settled()) {
+        hero_img_logged_ = true;
+        WNK_LOGI(kCat, "timing: hero image decoded");
     }
 }
 
@@ -593,6 +606,7 @@ void HomeScreen::pick_hero() {
                             hero_item_ = item;
                             hero_done_ = true;
                             hero_ready_ = true;
+                            WNK_LOGI(kCat, "timing: hero data ready (%s)", details->name.c_str());
                             show_hero(*details);
                             maybe_finish_loading();
                         }));
