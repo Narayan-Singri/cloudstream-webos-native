@@ -11,6 +11,7 @@
 
 #include "app/router.hpp"
 #include "player/link_priority.hpp"
+#include "player/media_factory.hpp"
 #include "player/subtitle_file.hpp"
 #include "settings/proxy_rules.hpp"
 #include "runtime/runtime_types.hpp"
@@ -71,7 +72,10 @@ class PlayerScreen : public wnk::ui::Screen {
     void apply_aspect_mode(AspectMode mode);
     void open_sources(wnk::ui::Ui &ui);
     void open_subtitles(wnk::ui::Ui &ui);
-    void open_audio(wnk::ui::Ui &ui);
+    // CloudStream's Tracks dialog (player_select_tracks): the stream's video qualities, then its audio.
+    void open_tracks(wnk::ui::Ui &ui);
+    // Plays the current link again with `q` (automatic when empty), where it was.
+    void set_quality(wnk::ui::Ui &ui, player::PinnedQuality q);
     void select_external_subtitle(wnk::ui::Ui &ui, size_t index);
     void auto_select_subtitles();
     void open_subtitle_delay(wnk::ui::Ui &ui);

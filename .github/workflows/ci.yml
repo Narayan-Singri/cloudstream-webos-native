@@ -210,6 +210,32 @@ jobs:
           path: ${{ env.KIT }}/build/webos-release/dist/org.csweb.tv_*_arm.ipk
           retention-days: 14
 
+      # The slim package (docs/runtime/download.md): the same app without runtime-aarch64/, which it
+      # downloads on first start. Built beside the full one, reusing its FFmpeg; the runtime archive it
+      # names (SHA-256 built in) is published with the release.
+      - name: Build and check the slim package
+        working-directory: ${{ env.KIT }}
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          cmake --preset webos-release -B build/webos-slim \
+            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/apps/csweb-tv" \
+            -DWNK_FFMPEG_PREFIX="$PWD/build/webos-release/ffmpeg" \
+            -DCSWEB_RUNTIME_DOWNLOAD=ON \
+            ${VERSION:+-DCSWEB_VERSION="$VERSION"}
+          $GITHUB_WORKSPACE/tools/retry-transient.sh cmake --build build/webos-slim -j"$(nproc)" --target csweb-tv-ipk
+          mkdir -p slim
+          for f in build/webos-slim/dist/org.csweb.tv_*_arm.ipk; do cp "$f" "slim/$(basename "${f%.ipk}")-slim.ipk"; done
+          cp build/webos-slim/runtime-archive/runtime-aarch64-*.tar.gz slim/
+          ls -l slim
+
+      - name: Upload the slim package and its runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: org.csweb.tv-slim
+          path: ${{ env.KIT }}/slim/
+          retention-days: 14
+
   # ---- legacy package (docs/legacy-build.md): nothing above depends on these jobs -------------------------
   art-legacy:
     name: ART package (armv7, native ARM)
@@ -291,6 +317,37 @@ jobs:
         with:
           path: runtime-armv7.tar
           key: ${{ steps.runtime-key.outputs.key }}
+
+      # The project's own test plugin, for the native ARM load test (third-party test plugins can
+      # vanish: NguonC's repository was deleted). Built once per source change; build-runtime.sh
+      # finds it and does not build it again.
+      - name: Cache the conformance fixture
+        id: fixture-cache
+        uses: actions/cache@v4
+        with:
+          path: test-plugins/conformance/out/CswebConformance.cs3
+          key: conformance-fixture-${{ hashFiles('test-plugins/conformance/**') }}
+
+      - name: Build the conformance fixture
+        if: steps.fixture-cache.outputs.cache-hit != 'true'
+        run: |
+          # It compiles against CloudStream's classes.jar, pinned in runtime/inputs.lock (build-runtime.sh
+          # puts it in evidence/ later, too late for this step).
+          read -r sha path _ < <(grep ' cloudstream/classes.jar ' runtime/inputs.lock)
+          mirror=$(sed -n 's/^# mirror: //p' runtime/inputs.lock)
+          curl -fsSL --retry 3 -o evidence/cloudstream-app/classes.jar "$mirror/${path//\//_}"
+          echo "$sha  evidence/cloudstream-app/classes.jar" | sha256sum -c -
+          docker run --rm -v "$GITHUB_WORKSPACE":/p eclipse-temurin:17-jdk sh /p/test-plugins/conformance/build.sh
+          sudo chown -R "$(id -u):$(id -g)" test-plugins/conformance/out
+          git checkout -- test-plugins/conformance/out/SHA256SUMS  # the zip is not byte-reproducible
+
+      - name: Keep the conformance fixture for the load test
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-fixture
+          path: test-plugins/conformance/out/CswebConformance.cs3
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Cache the pinned inputs
         if: steps.runtime-cache.outputs.cache-hit != 'true'
@@ -431,12 +488,16 @@ jobs:
           docker run --rm --platform linux/arm/v7 --user "$(id -u):$(id -g)" \
             csweb-legacy-test python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_name)'
 
+      - name: Get the conformance fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: conformance-fixture
+          path: /tmp/legacy-repro/plugins
+
       - name: Fetch fixed plugin revisions and record provenance
         run: |
           curl -fSL --retry 3 -o /tmp/legacy-repro/plugins/BilibiliProvider.cs3 \
             https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/947a28fefc8fb79c2067323a5701b7c2d4e5cfa8/BilibiliProvider.cs3
-          curl -fSL --retry 3 -o /tmp/legacy-repro/plugins/NguonC.cs3 \
-            https://raw.githubusercontent.com/h0dev/0cs3/1db6f185b9bab8627d83df22a087c661efe7a5d8/NguonC.cs3
           sha256sum /tmp/legacy-repro/plugins/*.cs3 > /tmp/legacy-repro/logs/plugin-sha256.txt
           uname -a > /tmp/legacy-repro/logs/host-kernel.txt
           sha256sum runtime-armv7.tar > /tmp/legacy-repro/logs/runtime-sha256.txt
@@ -450,7 +511,7 @@ jobs:
             -v /tmp/legacy-repro/logs:/logs \
             -v "$GITHUB_WORKSPACE/tools/test-legacy-runtime.py":/test.py:ro \
             csweb-legacy-test python3 /test.py --runtime /runtime --output /logs --probes \
-            /plugins/BilibiliProvider.cs3 /plugins/NguonC.cs3
+            /plugins/BilibiliProvider.cs3 /plugins/CswebConformance.cs3
 
       - name: Keep plugin-load results and progress logs
         if: always()

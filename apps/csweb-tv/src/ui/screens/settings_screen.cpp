@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/screens/settings_screen.hpp"
 
+#include "core/app_update.hpp"
 #include "runtime/network_settings.hpp"
 #include "net/proxy_pool.hpp"
 #include "settings/preferences.hpp"
@@ -12,6 +13,7 @@
 #include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/top_bar.hpp"
 
+#include "wnk/log.hpp"
 #include "wnk/ui/forms.hpp"
 
 #include <algorithm>
@@ -262,7 +264,51 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
     list.add<Label>(std::string("CSWeb TV ") + CSWEB_VERSION + " · runs CloudStream plugins on this TV").set_muted(true);
     app_icon_ = &list.add<GlowValueRow>("Change app icon", "Smoke", [this](Ui &ui) { s_.router->open_app_icons(ui); });
     app_icon_->name = "settings.app_icon";
+    update_ = &list.add<ValueRow>("Check for updates", std::string("Version ") + CSWEB_VERSION,
+                                  [this](Ui &ui) { check_for_updates(ui); });
+    update_->name = "settings.check_updates";
     sub_ = s_.plugins_changed.subscribe([this] { refresh(); });
+}
+
+void SettingsScreen::check_for_updates(Ui &ui) {
+    if (checking_) return;
+    if (s_.http == nullptr) {
+        ui.toast("No network.");
+        return;
+    }
+    checking_ = true;
+    update_->set_value("Checking…");
+    update_cancel_ = wnk::async::CancellationSource();
+    wnk::net::HttpRequest req;
+    req.url = core::update_manifest_url();
+    req.timeout_ms = 15000;
+    req.max_response_bytes = 64u << 10;
+    const bool sent = s_.http->send(req, update_cancel_.token(), life_.weak(), [this](wnk::net::HttpResponse res) {
+        checking_ = false;
+        Ui *u = this->ui();
+        const std::string latest = res.ok() ? core::manifest_version(res.body, core::release_app_id()) : std::string();
+        if (latest.empty()) {
+            WNK_LOGW("csweb", "update check: no release manifest (status %ld)", res.status);
+            update_->set_value("Could not check");
+            if (u) u->toast("Could not reach GitHub to check for updates.", 4000);
+            return;
+        }
+        if (core::version_newer(latest, CSWEB_VERSION)) {
+            update_->set_value("Version " + latest + " available");
+            if (u) {
+                u->toast("CSWeb TV " + latest + " is available (you have " + CSWEB_VERSION +
+                             "). Update it from the Homebrew Channel, or get it at " + core::kReleasesPage + ".",
+                         8000);
+            }
+        } else {
+            update_->set_value(std::string("Up to date · ") + CSWEB_VERSION);
+            if (u) u->toast("You have the latest version.");
+        }
+    });
+    if (!sent) {
+        checking_ = false;
+        update_->set_value("Could not check");
+    }
 }
 
 void SettingsScreen::on_show(Ui &ui) {
