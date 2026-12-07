@@ -42,6 +42,7 @@ inline constexpr float kSafeX = 96;        // horizontal safe margin (overscan)
 inline constexpr float kSafeTop = 44;
 inline constexpr float kPillH = 64;
 inline constexpr float kRadius = 16;
+inline constexpr float kTileRadius = 16;   // app-wide movie/series tile corner radius at 1080p
 inline constexpr float kPosterW = 220, kPosterH = 330;   // 2:3 poster cards
 inline constexpr float kStillW = 400, kStillH = 225;     // 16:9 landscape cards
 

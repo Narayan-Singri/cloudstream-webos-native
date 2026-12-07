@@ -26,6 +26,7 @@ class PillButton : public wnk::ui::Button {
     PillButton &set_selected(bool on);  // Ghost tabs: the section shown, marked when not focused
     PillButton &set_icon(std::string icon);
     PillButton &set_frosted(bool on);
+    PillButton &set_panel_frost(bool on);  // exact NavBar glass::panel_style() recipe
     PillButton &set_glow_enabled(bool on);
     PillButton &set_suffix(std::string suffix);  // drawn after the text, never cut
     bool selected() const { return selected_; }
@@ -46,6 +47,7 @@ class PillButton : public wnk::ui::Button {
     bool selected_ = false;
     bool shown_dark_ = false;
     bool frosted_ = false;
+    bool panel_frost_ = false;
     bool glow_enabled_ = true;
     glow::Effect glow_;
     glass::Surface surface_;

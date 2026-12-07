@@ -32,6 +32,12 @@ PillButton &PillButton::set_frosted(bool on) {
     return *this;
 }
 
+PillButton &PillButton::set_panel_frost(bool on) {
+    frosted_ = on;
+    panel_frost_ = on;
+    return *this;
+}
+
 PillButton &PillButton::set_glow_enabled(bool on) {
     glow_enabled_ = on;
     if (!on) set_translation({});
@@ -115,7 +121,8 @@ void PillButton::draw(Ui &ui) {
     } else if (focused || (selected_ && style_ == Style::Glass)) {
         r.fill_rect(f, ui.fade(theme::kFocusFill), radius);
     } else if (style_ == Style::Glass && frosted_) {
-        surface_.draw(ui, f, radius, player_tokens::panel_style(), 1, {}, glass::scroll_shift(*this));
+        const glass::Style gs = panel_frost_ ? glass::panel_style() : player_tokens::panel_style();
+        surface_.draw(ui, f, radius, gs, 1, {}, glass::scroll_shift(*this));
     } else if (style_ == Style::Glass) {
         r.fill_rect(f, ui.fade(theme::kGlassBorder), radius);
         r.fill_rect({f.x + 1, f.y + 1, f.w - 2, f.h - 2}, ui.fade(theme::Color::hex(0x1E2129FF)), radius - 1);

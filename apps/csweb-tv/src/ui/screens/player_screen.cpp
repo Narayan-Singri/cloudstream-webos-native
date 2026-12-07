@@ -474,7 +474,6 @@ void PlayerScreen::play_link(Ui &ui, size_t index) {
         proxy_retry_index_ = index;
         proxy_retries_ = 0;
     }
-    if (index != current_) quality_ = {};  // a track override belongs to one stream
     current_ = index;
     playback_start_ms_ = 0;
     populate_quality_badges(links_[index], nullptr);
@@ -582,7 +581,6 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
     WNK_LOGI(kCat, "playing link %zu: %s %s (%s)", current_, link.name.c_str(), runtime::quality_label(link.quality).c_str(),
              player::is_adaptive(link) ? "adaptive" : "ffmpeg");
     tracks_.clear();
-    variants_.clear();
     loading_view_->set_visible(false);
     hud_->set_visible(true);
     hud_alpha_.value = 1.0f;
@@ -597,8 +595,7 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
         http = std::make_shared<net::ProxiedTransport>(http, proxy);
     }
     controller_ = std::make_unique<PlaybackController>(player::make_source(link, http, s_.device,
-                                                                           settings::preferred_max_height(*s_.settings),
-                                                                           quality_),
+                                                                           settings::preferred_max_height(*s_.settings)),
                                                        player::make_backend(s_.device),
                                                        s_.ctx->dispatcher(), PlaybackOptions{});
     controller_->set_state_callback(core::guarded(life_.weak(), [this](PlayState from, PlayState to, const PlaybackSnapshot &snap) {

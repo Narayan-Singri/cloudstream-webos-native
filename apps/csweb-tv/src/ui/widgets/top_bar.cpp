@@ -74,21 +74,28 @@ class ProfileButton : public View {
         const float t = glow_.progress();
         if (t <= 0.001f) return;
 
-        // Profile name below the icon, smoothly fading and sliding in on focus/hover.
-        if (!profile_name_.empty()) {
-            const wnk::render::TextStyle ns{ui.theme().bold, theme::kCaption, ui.fade(theme::kText.with_alpha(t))};
-            const float nw = r.measure_text(ns, profile_name_);
-            const float ny = disc.y + disc.h + 8.0f + (1.0f - t) * 6.0f;
-            const float nx = std::max(f.x, disc.x + (disc.w - nw) * 0.5f);
-            r.draw_text(ns, {nx, ny + r.ascent(ns)}, profile_name_);
-        }
+        // Two-line block beside the right side of the logo, vertically centred, sliding/fading out on hover/focus:
+        //   Line 1: time (bold white)
+        //   Line 2: profile name (~1.15x bigger & bolder, left-aligned to the same x)
+        const wnk::render::TextStyle cs{ui.theme().bold, 24.0f, ui.fade(theme::kText.with_alpha(t))};
+        const wnk::render::TextStyle ns{ui.theme().bold, 28.0f, ui.fade(theme::kText.with_alpha(t))};
+        const bool has_time = !clock_text_.empty();
+        const bool has_name = !profile_name_.empty();
+        if (!has_time && !has_name) return;
 
-        // 12-hour clock beside on the right side of the icon, smoothly fading and sliding in.
-        if (!clock_text_.empty()) {
-            const wnk::render::TextStyle cs{ui.theme().bold, theme::kBody, ui.fade(theme::kTextSecondary.with_alpha(t))};
-            const float cx = disc.x + disc.w + 16.0f - (1.0f - t) * 8.0f;
-            const float cy = disc.y + (disc.h - r.line_height(cs)) * 0.5f + r.ascent(cs);
-            r.draw_text(cs, {cx, cy}, clock_text_);
+        const float ch = has_time ? r.line_height(cs) : 0.0f;
+        const float nh = has_name ? r.line_height(ns) : 0.0f;
+        const float gap = (has_time && has_name) ? 4.0f : 0.0f;
+        const float total_h = ch + gap + nh;
+        const float bx = disc.x + disc.w + 16.0f - (1.0f - t) * 10.0f;
+        float by = disc.y + (disc.h - total_h) * 0.5f;
+
+        if (has_time) {
+            r.draw_text(cs, {bx, by + r.ascent(cs)}, clock_text_);
+            by += ch + gap;
+        }
+        if (has_name) {
+            r.draw_text(ns, {bx, by + r.ascent(ns)}, profile_name_);
         }
     }
 

@@ -36,6 +36,9 @@ Blurred blur(const wnk::image::ImageRGBA &src, int max_width = 160, int radius =
 
 // Called once at start (the app's image service, pool and main dispatcher).
 void init(wnk::image::ImageService *images, wnk::async::WorkerPool *pool, wnk::async::MainDispatcher *main);
+wnk::image::ImageService *images();
+wnk::async::WorkerPool *pool();
+wnk::async::MainDispatcher *main_dispatcher();
 
 // Loads and blurs a Backdrop's image off the main thread.
 class BlurSource {

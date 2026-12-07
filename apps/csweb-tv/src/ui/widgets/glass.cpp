@@ -91,6 +91,10 @@ void init(wnk::image::ImageService *images, wnk::async::WorkerPool *pool, wnk::a
     g_main = main;
 }
 
+wnk::image::ImageService *images() { return g_images; }
+wnk::async::WorkerPool *pool() { return g_pool; }
+wnk::async::MainDispatcher *main_dispatcher() { return g_main; }
+
 BlurSource::~BlurSource() {
     if (ticket_ != 0 && g_images != nullptr) g_images->cancel(ticket_);
 }

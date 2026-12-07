@@ -16,7 +16,7 @@ EpisodeRow::EpisodeRow(const runtime::Episode &ep, std::string fallback_image, C
     glow_.set_expand(0.0f);
     glow_.set_shadow_alpha(0.0f);
     still_ = &add<ImageView>(ep.poster_url.empty() ? std::move(fallback_image) : ep.poster_url);
-    still_->set_background(theme::kPlaceholder, 12);
+    still_->set_background(theme::kPlaceholder, theme::kTileRadius);
     std::string head = ep.episode > 0 ? "E" + std::to_string(ep.episode) + "   " : std::string();
     head += ep.name.empty() ? (ep.episode > 0 ? "Episode " + std::to_string(ep.episode) : "Episode") : ep.name;
     title_ = &add<Label>(head);
