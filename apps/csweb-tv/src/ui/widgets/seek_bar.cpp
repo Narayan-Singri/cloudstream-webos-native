@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/widgets/seek_bar.hpp"
 
+#include "ui/theme/player_tokens.hpp"
 #include "ui/theme/theme.hpp"
 
 #include "wnk/ui/ui.hpp"
@@ -35,6 +36,11 @@ SeekBar &SeekBar::set_active(bool on) {
     return *this;
 }
 
+SeekBar &SeekBar::set_monochrome(bool on) {
+    monochrome_ = on;
+    return *this;
+}
+
 int64_t SeekBar::shown_position() const { return scrub_.active() ? scrub_.target_us() : position_us_; }
 
 wnk::Size SeekBar::measure_content(Ui &, wnk::Size available) { return {available.w, kHeight}; }
@@ -43,8 +49,14 @@ void SeekBar::commit(Ui &ui, int64_t target) {
     if (target != Scrub::kNone && on_seek_) on_seek_(ui, target);
 }
 
-void SeekBar::update(Ui &ui, float) {
-    if (scrub_.active()) commit(ui, scrub_.finish(static_cast<int64_t>(ui.now_ms())));
+void SeekBar::cancel_scrub() {
+    scrub_ = player::Scrub{};
+}
+
+void SeekBar::update(Ui &ui, float dt) {
+    if (!monochrome_ && scrub_.active()) commit(ui, scrub_.finish(static_cast<int64_t>(ui.now_ms())));
+    const float target_t = ui.is_focused(this) ? 10.0f : (monochrome_ ? 6.0f : kTrack);
+    track_thickness_ += (target_t - track_thickness_) * std::min(1.0f, dt * 14.0f);
 }
 
 bool SeekBar::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
@@ -58,30 +70,57 @@ bool SeekBar::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
         if (on_scrub_) on_scrub_(ui);
         return true;
     }
-    if (e.action == Action::Confirm && scrub_.active()) {
-        commit(ui, scrub_.finish(static_cast<int64_t>(ui.now_ms()), /*now=*/true));
+    if (e.action == Action::Back && scrub_.active()) {
+        cancel_scrub();
+        if (on_scrub_) on_scrub_(ui);
         return true;
+    }
+    if (e.action == Action::Confirm) {
+        if (scrub_.active()) {
+            commit(ui, scrub_.finish(static_cast<int64_t>(ui.now_ms()), /*now=*/true));
+            return true;
+        }
+        if (ui.pointer_active() && duration_us_ > 0) {
+            const wnk::Rect sr = screen_rect();
+            if (sr.w > 1.0f) {
+                const float frac = std::clamp((ui.pointer_position().x - sr.x) / sr.w, 0.0f, 1.0f);
+                commit(ui, static_cast<int64_t>(static_cast<double>(duration_us_) * frac));
+                if (on_scrub_) on_scrub_(ui);
+                return true;
+            }
+        }
     }
     return false;
 }
 
 void SeekBar::on_focus_changed(Ui &ui, bool focused) {
-    if (!focused && scrub_.active()) commit(ui, scrub_.finish(static_cast<int64_t>(ui.now_ms()), /*now=*/true));
+    if (!focused && scrub_.active()) {
+        if (monochrome_) {
+            cancel_scrub();
+        } else {
+            commit(ui, scrub_.finish(static_cast<int64_t>(ui.now_ms()), /*now=*/true));
+        }
+    }
 }
 
 void SeekBar::draw(Ui &ui) {
     auto &r = ui.renderer();
     const wnk::Rect f = frame();
-    const wnk::Rect track{f.x, f.y + (f.h - kTrack) * 0.5f, f.w, kTrack};
-    r.fill_rect(track, ui.fade(theme::kSurfaceRaised), kTrack * 0.5f);
+    const float th = monochrome_ ? track_thickness_ : kTrack;
+    const wnk::Rect track{f.x, f.y + (f.h - th) * 0.5f, f.w, th};
+    const wnk::render::Color bg_col = monochrome_ ? player_tokens::kGlassBorder : theme::kSurfaceRaised;
+    const wnk::render::Color fill_col = monochrome_ ? player_tokens::kWhite : theme::kAccent;
+    const wnk::render::Color knob_col = monochrome_ ? player_tokens::kWhite : theme::kFocusFill;
+    r.fill_rect(track, ui.fade(bg_col), th * 0.5f);
     const int64_t at = shown_position();
     const float frac = duration_us_ > 0 && at != Scrub::kNone
                            ? std::clamp(static_cast<float>(at) / static_cast<float>(duration_us_), 0.0f, 1.0f)
                            : 0.0f;
-    if (frac > 0) r.fill_rect({track.x, track.y, std::max(kTrack, track.w * frac), kTrack}, ui.fade(theme::kAccent), kTrack * 0.5f);
+    if (frac > 0) r.fill_rect({track.x, track.y, std::max(th, track.w * frac), th}, ui.fade(fill_col), th * 0.5f);
     if (ui.is_focused(this)) {
+        const float knob = monochrome_ ? 20.0f : kKnob;
         const float cx = track.x + track.w * frac;
-        r.fill_rect({cx - kKnob * 0.5f, f.y + (f.h - kKnob) * 0.5f, kKnob, kKnob}, ui.fade(theme::kFocusFill), kKnob * 0.5f);
+        r.fill_rect({cx - knob * 0.5f, f.y + (f.h - knob) * 0.5f, knob, knob}, ui.fade(knob_col), knob * 0.5f);
     }
 }
 

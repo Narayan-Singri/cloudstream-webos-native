@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/widgets/pill_button.hpp"
 
+#include "ui/theme/player_tokens.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/icons.hpp"
 
@@ -92,7 +93,7 @@ void PillButton::update(Ui &ui, float dt) {
     Button::update(ui, dt);
     const bool focused = ui.is_focused(this);
     if (glow_enabled_) glow_.update(*this, dt, focused);
-    const bool dark = focused || style_ == Style::Primary;
+    const bool dark = focused || style_ == Style::Primary || (selected_ && style_ == Style::Glass);
     if (icon_light_ && dark != shown_dark_) {
         shown_dark_ = dark;
         icon_light_->set_visible(!dark);
@@ -111,10 +112,10 @@ void PillButton::draw(Ui &ui) {
             r.fill_rect({f.x - 6, f.y - 6, f.w + 12, f.h + 12}, ui.fade(theme::kFocusFill.with_alpha(0.3f)), radius + 6);
         }
         r.fill_rect(f, ui.fade(theme::kFocusFill), radius);
-    } else if (focused) {
+    } else if (focused || (selected_ && style_ == Style::Glass)) {
         r.fill_rect(f, ui.fade(theme::kFocusFill), radius);
     } else if (style_ == Style::Glass && frosted_) {
-        surface_.draw(ui, f, radius, glass::chip_style(), 1, {}, glass::scroll_shift(*this));
+        surface_.draw(ui, f, radius, player_tokens::panel_style(), 1, {}, glass::scroll_shift(*this));
     } else if (style_ == Style::Glass) {
         r.fill_rect(f, ui.fade(theme::kGlassBorder), radius);
         r.fill_rect({f.x + 1, f.y + 1, f.w - 2, f.h - 2}, ui.fade(theme::Color::hex(0x1E2129FF)), radius - 1);
@@ -122,7 +123,7 @@ void PillButton::draw(Ui &ui) {
         r.fill_rect(f, ui.fade(theme::kSurfaceRaised), radius);
     }
     if (text().empty()) return;
-    const bool dark = focused || style_ == Style::Primary;
+    const bool dark = focused || style_ == Style::Primary || (selected_ && style_ == Style::Glass);
     const wnk::render::TextStyle s{ui.theme().bold, text_size(),
                                    ui.fade(!enabled() ? theme::kTextMuted : dark ? theme::kOnFocus : theme::kText)};
     const float icon = icon_.empty() ? 0 : height_ * 0.42f + 12;

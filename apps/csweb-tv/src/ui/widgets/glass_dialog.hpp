@@ -24,6 +24,7 @@ class GlassDialog : public wnk::ui::Dialog {
     static constexpr float kContentWidth = kPanelWidth - 2 * kPadding;
     static constexpr float content_width(float panel_width) { return panel_width - 2 * kPadding; }
     void set_panel_width(float width);
+    void set_player_style(bool on) { player_style_ = on; }
     GlowButton &add_button(std::string text, wnk::ui::ClickHandler on_click = {});
 
  protected:
@@ -31,6 +32,7 @@ class GlassDialog : public wnk::ui::Dialog {
 
  private:
     glass::Surface surface_;
+    bool player_style_ = false;
 };
 
 }  // namespace csweb::ui

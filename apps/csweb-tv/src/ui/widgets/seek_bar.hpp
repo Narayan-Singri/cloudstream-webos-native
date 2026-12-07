@@ -26,6 +26,9 @@ class SeekBar : public wnk::ui::View {
     SeekBar &set_active(bool on);
     // The scrub target while scrubbing, else the position.
     int64_t shown_position() const;
+    // Player monochrome frosted styling (white progress line, thicker on hover/focus, pointer click seek).
+    SeekBar &set_monochrome(bool on);
+    void cancel_scrub();
     bool scrubbing() const { return scrub_.active(); }
 
  protected:
@@ -43,6 +46,8 @@ class SeekBar : public wnk::ui::View {
     int64_t position_us_ = player::Scrub::kNone;
     int64_t duration_us_ = player::Scrub::kNone;
     bool active_ = true;
+    bool monochrome_ = false;
+    float track_thickness_ = 6.0f;
 };
 
 }  // namespace csweb::ui

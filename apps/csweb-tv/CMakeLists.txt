@@ -154,6 +154,7 @@ add_executable(csweb-tv
         src/ui/widgets/nav_bar.cpp
         src/ui/widgets/pill_button.cpp
         src/ui/widgets/pin_pad.cpp
+        src/ui/widgets/player_widgets.cpp
         src/ui/widgets/poster_card.cpp
         src/ui/widgets/profile_avatar.cpp
         src/ui/widgets/quality_badge.cpp

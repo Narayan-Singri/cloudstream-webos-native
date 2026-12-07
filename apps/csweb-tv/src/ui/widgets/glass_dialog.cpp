@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/theme/player_tokens.hpp"
 
 namespace csweb::ui {
 
@@ -32,8 +33,10 @@ void GlassDialog::draw(wnk::ui::Ui &ui) {
     const wnk::ui::View &panel = *children().front();
     const float t = panel.opacity();
     const wnk::ui::Theme &th = ui.theme();
-    ui.renderer().fill_rect(frame(), ui.fade(th.scrim.with_alpha(th.scrim.a * t)));
-    surface_.draw(ui, panel.frame(), 24, glass::dialog_style(), t, panel.translation());
+    const auto scrim = player_style_ ? player_tokens::kSharedScrim : th.scrim;
+    const auto gstyle = player_style_ ? player_tokens::dialog_style() : glass::dialog_style();
+    ui.renderer().fill_rect(frame(), ui.fade(scrim.with_alpha(scrim.a * t)));
+    surface_.draw(ui, panel.frame(), 24, gstyle, t, panel.translation());
 }
 
 }  // namespace csweb::ui

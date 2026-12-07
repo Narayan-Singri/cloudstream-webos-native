@@ -8,6 +8,7 @@
 #include "player/media_factory.hpp"
 #include "settings/preferences.hpp"
 #include "settings/proxy_rules.hpp"
+#include "ui/theme/player_tokens.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glass_dialog.hpp"
 #include "ui/widgets/pill_button.hpp"
@@ -30,23 +31,8 @@ using wnk::input::Phase;
 
 namespace {
 
-// The control bar hides this long after the last key press or the start of playback.
-constexpr double kControlsHideMs = 4000;
 constexpr const char *kCat = "csweb";
 
-std::string clock_text(int64_t us) {
-    if (us == kNoTime || us < 0) return "--:--";
-    const long long s = us / 1000000;
-    char buf[24];
-    if (s >= 3600) {
-        std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60);
-    } else {
-        std::snprintf(buf, sizeof buf, "%lld:%02lld", s / 60, s % 60);
-    }
-    return buf;
-}
-
-// Host only, for logs: a link's URL may carry tokens.
 std::string host_of(const std::string &url) {
     const size_t start = url.find("://");
     if (start == std::string::npos) return "?";
@@ -61,11 +47,34 @@ std::string track_name(const TrackInfo &t) {
     if (!t.codec_label.empty()) name += " (" + t.codec_label + ")";
     return name;
 }
+
+std::string format_series_line(const app::PlayTarget &t) {
+    if (t.season > 0 && t.episode > 0) {
+        std::string s = "Season " + std::to_string(t.season) + " · Ep " + std::to_string(t.episode);
+        if (!t.subtitle.empty()) {
+            if (t.subtitle.rfind("S", 0) == 0 && t.subtitle.find("·") != std::string::npos) {
+                const size_t pos = t.subtitle.find("E" + std::to_string(t.episode));
+                if (pos != std::string::npos) {
+                    size_t after = pos + 1 + std::to_string(t.episode).size();
+                    while (after < t.subtitle.size() && (t.subtitle[after] == ' ' || t.subtitle[after] == ':')) ++after;
+                    if (after < t.subtitle.size()) s += "  ·  " + t.subtitle.substr(after);
+                    return s;
+                }
+            }
+            s += "  ·  " + t.subtitle;
+        }
+        return s;
+    }
+    return t.subtitle;
+}
+
 }  // namespace
 
 PlayerScreen::PlayerScreen(app::Services &s, app::PlayTarget target)
     : Screen(target.title), s_(s), target_(std::move(target)) {
     name = "player";
+
+    // 1. Subtitles layer
     subs_view_ = &add<SubtitleView>();
     subs_view_->set_width(Dim::fill()).set_height(Dim::fill());
     subs_view_->set_provider([this]() -> SubtitleView::Cues {
@@ -81,89 +90,228 @@ PlayerScreen::PlayerScreen(app::Services &s, app::PlayTarget target)
     subs_view_->set_text_style(s_.settings->get_bool(settings::kSubtitleBox, false) ? SubtitleView::TextStyle::Box
                                                                                       : SubtitleView::TextStyle::Outline);
 
-    // Controls: a dark band at the bottom.
-    bar_ = &add<Column>(16);
-    bar_->set_align(Align::Stretch, Align::End);
-    bar_->set_padding({theme::kSafeX, 40, theme::kSafeX, 56});
-    bar_->set_background(theme::Color::hex(0x05060AD0));
-    auto &top = bar_->add<wnk::ui::Row>(24);
-    auto &titles = top.add<Column>(6);
-    titles.set_width(Dim::fill());
-    auto &title_row = titles.add<wnk::ui::Row>(14);
+    // 2. Single shared backdrop frost scrim (for episode sidebar)
+    shared_scrim_ = &add<View>();
+    shared_scrim_->set_width(Dim::fill()).set_height(Dim::fill());
+    shared_scrim_->set_background(player_tokens::kSharedScrim);
+    shared_scrim_->set_opacity(0.0f);
+    shared_scrim_->set_visible(false);
+
+    // 3. Center seek feedback animation (shown only when controls are hidden)
+    seek_feedback_ = &add<SeekFeedbackOverlay>();
+
+    // 4. Main HUD overlay (dark gradient scrims + top-left + center + bottom)
+    hud_ = &add<View>();
+    hud_->set_width(Dim::fill()).set_height(Dim::fill());
+    hud_->set_visible(false);
+
+    // 4a. Subtle top (25%) and bottom (40%) dark gradient scrims
+    dark_scrims_ = &hud_->add<PlayerScrimOverlay>();
+
+    // 4b. Top-left floating icons (no backgrounds; label reveals on hover/focus)
+    top_left_row_ = &hud_->add<wnk::ui::Row>(24);
+    top_left_row_->set_align(Align::Start, Align::Start);
+    top_left_row_->set_padding({player_tokens::kSafeX, player_tokens::kSafeTop, 0, 0});
+    top_left_row_->set_focus_scope(false, true);
+
+    back_btn_ = &top_left_row_->add<PlayerIconButton>(
+        "back", "Back", PlayerIconButton::Mode::Floating,
+        [this](Ui &ui) {
+            save_position();
+            stop_playback();
+            s_.router->back(ui);
+        },
+        player_tokens::kTopIconSize, true);
+    back_btn_->name = "player.back";
+
+    restart_btn_ = &top_left_row_->add<PlayerIconButton>(
+        "replay", "Play from beginning", PlayerIconButton::Mode::Floating,
+        [this](Ui &ui) {
+            if (controller_) controller_->seek(0);
+            show_controls(false);
+            (void)ui;
+        },
+        player_tokens::kTopIconSize, true);
+    restart_btn_->name = "player.restart";
+
+    // 4c. Center controls: [-10s] [PLAY/PAUSE] [+10s]
+    center_row_ = &hud_->add<wnk::ui::Row>(52);
+    center_row_->set_align(Align::Center, Align::Center);
+    center_row_->set_focus_scope(false, true);
+
+    const int init_sec = seek_seconds(false);
+    center_rew_ = &center_row_->add<SpiralSkipButton>(
+        false, init_sec, [this](Ui &ui) { trigger_skip(ui, false, false); }, player_tokens::kCenterSpiralSize);
+    center_rew_->name = "player.center.rew";
+
+    center_play_ = &center_row_->add<PlayerIconButton>(
+        "pause", "Pause", PlayerIconButton::Mode::Frosted,
+        [this](Ui &) {
+            if (controller_) controller_->toggle_pause();
+            show_controls(false);
+        },
+        player_tokens::kCenterPlaySize, true);
+    center_play_->name = "player.pause";
+
+    center_fwd_ = &center_row_->add<SpiralSkipButton>(
+        true, init_sec, [this](Ui &ui) { trigger_skip(ui, true, false); }, player_tokens::kCenterSpiralSize);
+    center_fwd_->name = "player.center.fwd";
+
+    // 4d. Bottom HUD stack (Title block + Timeline pill + Bottom button groups)
+    bottom_area_ = &hud_->add<Column>(18);
+    bottom_area_->set_align(Align::Stretch, Align::End);
+    bottom_area_->set_padding({player_tokens::kSafeX, 0, player_tokens::kSafeX, player_tokens::kSafeBottom});
+
+    title_block_ = &bottom_area_->add<Column>(4);
+    auto &title_row = title_block_->add<wnk::ui::Row>(16);
     title_ = &title_row.add<Label>(target_.title, TextRole::Title);
-    title_->set_bold(true);
+    title_->set_font_size(player_tokens::kTitleSize).set_bold(true).set_color(player_tokens::kWhite);
     bar_badge_row_ = &title_row.add<wnk::ui::Row>(8);
     bar_badge_row_->set_align(Align::Start, Align::Center);
-    auto &sub = titles.add<Label>(target_.subtitle);
-    sub.set_color(theme::kTextSecondary);
-    sub.set_visible(!target_.subtitle.empty());
-    status_ = &top.add<Label>("");
-    status_->set_muted(true).set_align(Align::End, Align::End);
-    // Focusable like CloudStream's time bar: Up from the buttons, Left/Right scrub.
-    progress_ = &bar_->add<SeekBar>(
+
+    const std::string sline = format_series_line(target_);
+    series_line_ = &title_block_->add<Label>(sline);
+    series_line_->set_font_size(player_tokens::kSubtitleSize).set_color(player_tokens::kWhiteSoft);
+    series_line_->set_visible(!sline.empty());
+
+    auto &meta_row = title_block_->add<wnk::ui::Row>(16);
+    source_ = &meta_row.add<Label>("", TextRole::Small);
+    source_->set_color(player_tokens::kWhiteMuted);
+    torrent_info_ = &meta_row.add<Label>("", TextRole::Small);
+    torrent_info_->set_color(player_tokens::kWhiteSoft);
+    torrent_info_->set_visible(false);
+
+    // Timeline pill
+    timeline_ = &bottom_area_->add<TimelinePill>(
         [this](Ui &, int64_t at) {
             if (controller_) controller_->seek(at);
         },
-        [this](Ui &) { show_controls(); });
-    progress_->name = "player.seekbar";
-    auto &times = bar_->add<wnk::ui::Row>(24);
-    time_ = &times.add<Label>("--:-- / --:--");
-    time_->set_width(Dim::fill());
-    torrent_info_ = &times.add<Label>("", TextRole::Small);
-    torrent_info_->set_color(theme::kTextSecondary);
-    torrent_info_->set_visible(false);
-    source_ = &times.add<Label>("", TextRole::Small);
-    source_->set_muted(true);
-    auto &buttons = bar_->add<wnk::ui::Row>(16);
-    buttons_row_ = &buttons;
-    buttons.set_focus_scope();
-    buttons.add<PillButton>("", "replay", PillButton::Style::Glass, [this](Ui &) {
-        if (controller_) controller_->seek_relative(-seek_us(false));
-    }, 64).accessible_label = "Back";
-    pause_ = &buttons.add<PillButton>("", "pause", PillButton::Style::Glass, [this](Ui &) {
-        if (controller_) controller_->toggle_pause();
-    }, 64);
-    pause_->accessible_label = "Play or pause";
-    pause_->name = "player.pause";
-    buttons.add<PillButton>("", "skip", PillButton::Style::Glass, [this](Ui &) {
-        if (controller_) controller_->seek_relative(seek_us(false));
-    }, 64).accessible_label = "Forward";
-    auto &src = buttons.add<PillButton>("Sources", "play", PillButton::Style::Glass, [this](Ui &ui) { open_sources(ui); }, 64);
-    src.name = "player.sources";
-    buttons.add<PillButton>("Subtitles", "subtitles", PillButton::Style::Glass, [this](Ui &ui) { open_subtitles(ui); }, 64)
-        .name = "player.subtitles";
-    buttons.add<PillButton>("Audio", "audio", PillButton::Style::Glass, [this](Ui &ui) { open_audio(ui); }, 64).name =
-        "player.audio";
-    next_ = &buttons.add<PillButton>("Next episode", "skip", PillButton::Style::Glass, [this](Ui &ui) { play_next(ui); }, 64);
-    next_->name = "player.next";
-    next_->set_visible(!target_.queue.empty());
-    // isThereEpisodes: more than one episode in the list.
-    auto &eps = buttons.add<PillButton>("Episodes", "more", PillButton::Style::Glass, [this](Ui &ui) { open_episodes(ui); }, 64);
-    eps.name = "player.episodes";
-    eps.set_visible(target_.episodes.size() > 1);
-    bar_->set_visible(false);
+        [this](Ui &) { show_controls(false); },
+        [this]() {
+            show_remaining_ = !show_remaining_;
+            show_controls(false);
+        });
+    timeline_->name = "player.timeline";
 
-    spinner_ = &add<Spinner>(96);
+    // Bottom button row: left group [-10, Play/Pause, +10] + spacer + right group [Fit, Episodes, Sources, Subtitles, Audio]
+    buttons_row_ = &bottom_area_->add<wnk::ui::Row>(16);
+    buttons_row_->set_align(Align::Stretch, Align::Center);
+    buttons_row_->set_focus_scope(false, true);
+
+    bot_rew_ = &buttons_row_->add<SpiralSkipButton>(
+        false, init_sec, [this](Ui &ui) { trigger_skip(ui, false, false); }, player_tokens::kBottomSpiralSize);
+    bot_rew_->name = "player.bot.rew";
+
+    bot_play_ = &buttons_row_->add<PlayerIconButton>(
+        "pause", "Pause", PlayerIconButton::Mode::Frosted,
+        [this](Ui &) {
+            if (controller_) controller_->toggle_pause();
+            show_controls(false);
+        },
+        player_tokens::kBottomBtnSize, true);
+    bot_play_->name = "player.bot.pause";
+
+    bot_fwd_ = &buttons_row_->add<SpiralSkipButton>(
+        true, init_sec, [this](Ui &ui) { trigger_skip(ui, true, false); }, player_tokens::kBottomSpiralSize);
+    bot_fwd_->name = "player.bot.fwd";
+
+    auto &btn_spacer = buttons_row_->add<View>();
+    btn_spacer.set_width(Dim::fill());
+
+    // Right group exact order: Fit/Original, Episode List (series only), Sources, Subtitles, Audio
+    aspect_btn_ = &buttons_row_->add<PlayerIconButton>(
+        "aspect", "Fit to screen", PlayerIconButton::Mode::Frosted,
+        [this](Ui &) {
+            toggle_aspect_mode();
+            show_controls(false);
+        },
+        player_tokens::kBottomBtnSize, true);
+    aspect_btn_->name = "player.aspect";
+    aspect_btn_->set_visible(false);
+
+    episodes_btn_ = &buttons_row_->add<PlayerIconButton>(
+        "list", "Episode List", PlayerIconButton::Mode::Frosted,
+        [this](Ui &ui) { open_episodes(ui); }, player_tokens::kBottomBtnSize, true);
+    episodes_btn_->name = "player.episodes";
+    episodes_btn_->set_visible(target_.episodes.size() > 1);
+
+    sources_btn_ = &buttons_row_->add<PlayerIconButton>(
+        "server", "Sources", PlayerIconButton::Mode::Frosted,
+        [this](Ui &ui) { open_sources(ui); }, player_tokens::kBottomBtnSize, true);
+    sources_btn_->name = "player.sources";
+    sources_btn_->set_visible(false);
+
+    subtitles_btn_ = &buttons_row_->add<PlayerIconButton>(
+        "subtitles", "Subtitles", PlayerIconButton::Mode::Frosted,
+        [this](Ui &ui) { open_subtitles(ui); }, player_tokens::kBottomBtnSize, true);
+    subtitles_btn_->name = "player.subtitles";
+    subtitles_btn_->set_visible(false);
+
+    audio_btn_ = &buttons_row_->add<PlayerIconButton>(
+        "waveform", "Audio", PlayerIconButton::Mode::Frosted,
+        [this](Ui &ui) { open_audio(ui); }, player_tokens::kBottomBtnSize, true);
+    audio_btn_->name = "player.audio";
+    audio_btn_->set_visible(false);
+
+    // 5. Skip Intro / Next Episode pills layer (shows even when HUD is hidden)
+    auto &pills = add<wnk::ui::Row>(16);
+    pills_layer_ = &pills;
+    pills.set_width(Dim::fill());
+    pills.set_align(Align::Stretch, Align::End);
+    pills.set_padding({player_tokens::kSafeX, 0, player_tokens::kSafeX,
+                       player_tokens::kSafeBottom + player_tokens::kTimelinePillH + player_tokens::kBottomBtnSize + 52.0f});
+
+    skip_intro_pill_ = &pills.add<CountdownPillButton>("Skip Intro", player_tokens::kAutoAdvanceSec, [this](Ui &) {
+        if (controller_ && intro_end_us_ > 0) {
+            controller_->seek(intro_end_us_);
+        }
+        skip_intro_pill_->cancel();
+    });
+    skip_intro_pill_->name = "player.skip_intro";
+    skip_intro_pill_->set_visible(false);
+
+    auto &pills_spacer = pills.add<View>();
+    pills_spacer.set_width(Dim::fill());
+
+    next_ep_pill_ = &pills.add<CountdownPillButton>("Next Episode", player_tokens::kAutoAdvanceSec, [this](Ui &ui) {
+        play_next(ui);
+    });
+    next_ep_pill_->name = "player.next";
+    next_ep_pill_->set_visible(false);
+    pills_layer_->set_visible(false);
+
+    // 6. Right-side Episode List Sidebar
+    episode_sidebar_ = &add<EpisodeSidebar>(
+        [this](Ui &ui, size_t index) {
+            scrim_alpha_.target = 0.0f;
+            if (index != target_.index) play_episode(ui, index);
+            else show_controls(true);
+        },
+        [this](Ui &ui) {
+            scrim_alpha_.target = 0.0f;
+            show_controls(true);
+            (void)ui;
+        });
+    episode_sidebar_->set_align(Align::End, Align::Stretch);
+    episode_sidebar_->set_padding({0, player_tokens::kSafeTop, 28.0f, player_tokens::kSafeBottom});
+    if (target_.episodes.size() > 1) {
+        episode_sidebar_->populate(target_.episodes, target_.index, [this](const library::EpisodeRef &e) {
+            const auto p = s_.library->get().view_pos(target_.provider, e.data);
+            return (p && p->duration_ms > 0) ? static_cast<int>(library::visual_progress(*p) * 100) : 0;
+        });
+    }
+
+    // 7. Frosted center loading/buffering spinner (no background container, replaces center buttons while busy)
+    spinner_ = &add<FrostedSpinner>(92.0f);
     spinner_->set_align(Align::Center, Align::Center);
     spinner_->set_visible(false);
 
-    // Starter HUD: shown at top-right on video start and with controls
-    starter_hud_ = &add<wnk::ui::Row>();
-    starter_hud_->set_width(Dim::fill());
-    starter_hud_->set_align(Align::Stretch, Align::Start);
-    starter_hud_->set_padding({theme::kSafeX, 48, theme::kSafeX, 0});
-    starter_badge_row_ = &starter_hud_->add<wnk::ui::Row>(10);
-    starter_badge_row_->set_align(Align::End, Align::Start);
-    starter_badge_row_->set_padding({14, 8, 14, 8});
-    starter_badge_row_->set_background(theme::Color::hex(0x0C0F17CC), 10.0f);
-    starter_hud_->set_visible(false);
-
-    // Loading overlay (CloudStream's link loading screen, with Skip loading).
+    // 8. Loading overlay (preserving existing link-loading screen)
     auto &loading = add<Column>(26);
     loading_view_ = &loading;
     loading.set_width(Dim::fill()).set_height(Dim::fill());
     loading.set_background(theme::kBackground);
-    loading.set_padding({theme::kSafeX, 360, theme::kSafeX, 80});
+    loading.set_padding({player_tokens::kSafeX, 360, player_tokens::kSafeX, 80});
     auto &lt = loading.add<Label>(target_.title, TextRole::Title);
     lt.set_font_size(theme::kDisplay).set_bold(true).set_max_lines(2);
     loading.add<Label>(target_.subtitle).set_color(theme::kTextSecondary);
@@ -193,7 +341,36 @@ void PlayerScreen::on_hide(Ui &ui) {
     Screen::on_hide(ui);
 }
 
-bool PlayerScreen::on_back(Ui &) {
+bool PlayerScreen::on_back(Ui &ui) {
+    // Task 11 exact Back-key order:
+    // 1. Scrub in progress -> cancel scrub, snap thumb & time back
+    if (timeline_ && timeline_->seek_bar().scrubbing()) {
+        timeline_->seek_bar().cancel_scrub();
+        show_controls(false);
+        return true;
+    }
+    // 2. Skip Intro / Next Episode pill showing -> cancel auto-countdown
+    if (skip_intro_pill_ && skip_intro_pill_->visible() && skip_intro_pill_->active()) {
+        skip_intro_pill_->cancel();
+        return true;
+    }
+    if (next_ep_pill_ && next_ep_pill_->visible() && next_ep_pill_->active()) {
+        next_ep_pill_->cancel();
+        return true;
+    }
+    // 3. Episode sidebar open -> close it and reset focus to Play/Pause
+    if (episode_sidebar_ && episode_sidebar_->is_open()) {
+        episode_sidebar_->close();
+        scrim_alpha_.target = 0.0f;
+        show_controls(true);
+        return true;
+    }
+    // 4. Controls visible -> hide controls only (never exit player from visible controls)
+    if (controller_ && hud_alpha_.value > 0.5f) {
+        hide_controls(ui);
+        return true;
+    }
+    // 5. Controls hidden -> exit player
     save_position();
     stop_playback();
     return false;
@@ -213,6 +390,7 @@ void PlayerScreen::load_links() {
                 links_changed();
             } else if (ev == "subtitle") {
                 subtitles_.push_back(runtime::parse_subtitle(e));
+                update_right_buttons_visibility();
             }
         }),
         core::guarded(life_.weak(), [this](bool ok, const std::string &error) {
@@ -221,7 +399,6 @@ void PlayerScreen::load_links() {
             if (!ok) load_error_ = error;
             WNK_LOGI(kCat, "links loaded: %zu links, %zu subtitles%s%s", links_.size(), subtitles_.size(),
                      ok ? "" : ", error: ", error.c_str());
-            // GeneratorPlayer: Success or Failure both start the player (Failure with a toast).
             if (Ui *u = this->ui()) {
                 if (!ok && !error.empty() && error != "Cancelled") u->toast(error, 4000);
                 if (!started_) start_best(*u);
@@ -239,6 +416,7 @@ void PlayerScreen::links_changed() {
         if (player::link_priority(l, prefs) >= player::kAutoSkipPriority) auto_skip = true;
     }
     loading_text_->set_text(links_.empty() ? "Loading links…" : "Loading links… " + std::to_string(links_.size()) + " found");
+    update_right_buttons_visibility();
     if (usable > 0) {
         const bool was_hidden = !skip_->visible();
         skip_->set_text("Skip loading (" + std::to_string(usable) + ")");
@@ -284,9 +462,10 @@ void PlayerScreen::stop_playback() {
         controller_.reset();
     }
     if (screen_on_.held()) screen_on_.release();
-    if (starter_hud_) starter_hud_->set_visible(false);
+    if (seek_feedback_) seek_feedback_->clear();
     playback_start_ms_ = 0;
     detected_quality_ = {};
+    stream_w_ = stream_h_ = 0;
 }
 
 void PlayerScreen::play_link(Ui &ui, size_t index) {
@@ -310,7 +489,7 @@ void PlayerScreen::begin_torrent(Ui &ui, size_t index) {
     WNK_LOGI(kCat, "playing link %zu: %s (torrent)", index, link.name.c_str());
     loading_view_->set_visible(true);
     loading_text_->set_text("Starting the torrent…");
-    bar_->set_visible(true);
+    hud_->set_visible(true);
     source_->set_text(link_label(link));
     if (!s_.torrent) {
         errored_.insert(index);
@@ -336,20 +515,19 @@ void PlayerScreen::begin_torrent(Ui &ui, size_t index) {
                 next_mirror(*u);
                 return;
             }
-            // Torrent.kt: the server's stream of the chosen file, played as an ordinary video link.
             runtime::Link local = links_[index];
             local.url = r.url;
             local.link_type = "VIDEO";
             local.referer.clear();
             local.headers.clear();
             start_link(*u, local);
-            torrent_hash_ = r.hash;  // after start_link, which clears it for other links
+            torrent_hash_ = r.hash;
             torrent_polled_ms_ = 0;
         });
 }
 
 settings::ProxyRule PlayerScreen::proxy_rule(const runtime::Link &link) const {
-    if (link.url.rfind("http://127.0.0.1", 0) == 0) return {};  // a local torrent stream
+    if (link.url.rfind("http://127.0.0.1", 0) == 0) return {};
     return settings::proxy_rule_for(*s_.settings, target_.provider);
 }
 
@@ -369,10 +547,9 @@ void PlayerScreen::start_link(Ui &ui, const runtime::Link &link) {
         open_link(ui, link, ready, country);
         return;
     }
-    // Settings → Network → Proxies: this provider's videos go through a free proxy; find one first.
     loading_view_->set_visible(true);
     loading_text_->set_text("Finding a proxy…");
-    bar_->set_visible(true);
+    hud_->set_visible(true);
     source_->set_text(link_label(link));
     proxy_cancel_.cancel();
     proxy_cancel_ = wnk::async::CancellationSource();
@@ -405,7 +582,10 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
              player::is_adaptive(link) ? "adaptive" : "ffmpeg");
     tracks_.clear();
     loading_view_->set_visible(false);
-    bar_->set_visible(true);
+    hud_->set_visible(true);
+    hud_alpha_.value = 1.0f;
+    hud_alpha_.target = 1.0f;
+    was_controls_visible_ = true;
     source_->set_text(link_label(link));
     ui.set_clear_color(wnk::render::kTransparent);
     std::shared_ptr<wnk::net::HttpTransport> http = s_.player_http ? s_.player_http : s_.ctx->http();
@@ -425,8 +605,7 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
         if (to == PlayState::Ready) {
             if (playback_start_ms_ == 0 && this->ui()) playback_start_ms_ = this->ui()->now_ms();
             if (current_ < links_.size()) populate_quality_badges(links_[current_], &snap);
-            controller_->set_video_area({0, 0, 1920, 1080});
-            // GeneratorPlayer.getPos: continue where the viewer stopped (not past 95 %).
+            apply_aspect_mode(aspect_mode_);
             if (!resumed_) {
                 resumed_ = true;
                 const int64_t start = s_.library->get().start_position_ms(target_.provider, target_.data);
@@ -436,6 +615,7 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
                 }
             }
             tracks_ = snap.info.tracks;
+            update_right_buttons_visibility();
             if (external_sub_ < 0) {
                 for (const TrackInfo &t : tracks_) {
                     if (t.type == TrackType::Subtitle && t.subtitle != SubtitleKind::None && t.is_default) {
@@ -450,35 +630,29 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
         } else if (to == PlayState::Paused) {
             save_position();
         } else if (to == PlayState::Error && player::decoder_still_held(snap.error)) {
-            // Not this link's fault, and no other link can get the decoder either (issue #15).
             held_pending_ = true;
         } else if (to == PlayState::Error && !proxy_in_use_.empty() && !proxy_country_.empty() &&
                    proxy_retries_ < kMaxProxyRetries && playback_start_ms_ == 0) {
-            // Through a free proxy and it never played: most likely the proxy (dead, slow, still
-            // blocked). The same link again through the next one, from update().
             s_.proxy->mark_bad(proxy_country_, proxy_in_use_);
             proxy_retries_++;
             retry_pending_ = true;
             if (Ui *u = this->ui()) u->toast("Proxy failed; trying another (" + std::to_string(proxy_retries_) + ")", 2500);
         } else if (to == PlayState::Error) {
-            // The next link is opened from update(): this controller must not be destroyed inside
-            // its own callback.
             errored_.insert(current_);
             next_pending_ = true;
             const std::string why = error.empty() ? std::string("playback error") : error;
             const bool personal = !proxy_in_use_.empty() && proxy_country_.empty();
             if (Ui *u = this->ui()) u->toast((personal ? "This link failed through your proxy: " : "This link failed: ") + why, 3500);
         }
-        show_controls();
     }));
-    controller_->set_video_area({0, 0, 1920, 1080});
+    apply_aspect_mode(aspect_mode_);
     controller_->open(link.url);
-    show_controls();
+    update_right_buttons_visibility();
+    show_controls(true);
 }
 
 void PlayerScreen::poll_torrent(Ui &ui) {
-    // Every 2 s while the bar is up (CloudStream shows the torrent's state on its player too).
-    if (torrent_hash_.empty() || !s_.torrent || torrent_polling_ || !bar_->visible()) return;
+    if (torrent_hash_.empty() || !s_.torrent || torrent_polling_ || !hud_->visible()) return;
     if (torrent_polled_ms_ != 0 && ui.now_ms() - torrent_polled_ms_ < 2000) return;
     torrent_polled_ms_ = ui.now_ms();
     torrent_polling_ = true;
@@ -492,7 +666,6 @@ void PlayerScreen::poll_torrent(Ui &ui) {
 }
 
 void PlayerScreen::next_mirror(Ui &ui) {
-    // GeneratorPlayer.getNextLink: the next link after the current one in sorted order.
     const auto order = player::sort_links(links_, link_preferences());
     auto it = std::find(order.begin(), order.end(), current_);
     for (++it; it < order.end(); ++it) {
@@ -551,84 +724,167 @@ void PlayerScreen::populate_quality_badges(const runtime::Link &link, const wnk:
             has_stream_metadata = true;
         }
     }
+    if (stream_width > 0 && stream_height > 0) {
+        stream_w_ = stream_width;
+        stream_h_ = stream_height;
+        update_right_buttons_visibility();
+    }
     auto info = player::detect_quality_info(link, has_stream_metadata, stream_width, stream_height, dv_profile, transfer, atmos);
     if (info.resolution == detected_quality_.resolution &&
         info.dolby_vision == detected_quality_.dolby_vision &&
         info.hdr == detected_quality_.hdr &&
         info.dolby_atmos == detected_quality_.dolby_atmos &&
-        starter_badge_row_ && !starter_badge_row_->children().empty()) {
+        bar_badge_row_ && !bar_badge_row_->children().empty()) {
         return;
     }
     detected_quality_ = info;
 
-    auto populate = [&info](wnk::ui::Row *row, float font_size) {
-        if (!row) return;
-        row->clear_children();
-        if (!info.resolution.empty()) {
-            auto kind = info.is_4k ? QualityBadge::Kind::Quality4K
-                      : info.is_1080p ? QualityBadge::Kind::Quality1080p
-                      : info.is_720p ? QualityBadge::Kind::Quality720p
-                      : QualityBadge::Kind::QualityGeneric;
-            row->add<QualityBadge>(info.resolution, kind, font_size);
-        }
-        if (info.dolby_vision) {
-            row->add<QualityBadge>("VISION", QualityBadge::Kind::DolbyVision, font_size * 0.9f);
-        } else if (info.hdr) {
-            row->add<QualityBadge>("HDR", QualityBadge::Kind::Hdr, font_size * 0.9f);
-        }
-        if (info.dolby_atmos) {
-            row->add<QualityBadge>("ATMOS", QualityBadge::Kind::DolbyAtmos, font_size * 0.9f);
-        }
-    };
-
-    populate(starter_badge_row_, 24.0f);
-    populate(bar_badge_row_, 20.0f);
+    if (!bar_badge_row_) return;
+    bar_badge_row_->clear_children();
+    const float font_size = 20.0f;
+    if (!info.resolution.empty()) {
+        auto kind = info.is_4k ? QualityBadge::Kind::Quality4K
+                  : info.is_1080p ? QualityBadge::Kind::Quality1080p
+                  : info.is_720p ? QualityBadge::Kind::Quality720p
+                  : QualityBadge::Kind::QualityGeneric;
+        bar_badge_row_->add<QualityBadge>(info.resolution, kind, font_size);
+    }
+    if (info.dolby_vision) {
+        bar_badge_row_->add<QualityBadge>("VISION", QualityBadge::Kind::DolbyVision, font_size * 0.9f);
+    } else if (info.hdr) {
+        bar_badge_row_->add<QualityBadge>("HDR", QualityBadge::Kind::Hdr, font_size * 0.9f);
+    }
+    if (info.dolby_atmos) {
+        bar_badge_row_->add<QualityBadge>("ATMOS", QualityBadge::Kind::DolbyAtmos, font_size * 0.9f);
+    }
 
     const bool has_any = !info.resolution.empty() || info.dolby_vision || info.hdr || info.dolby_atmos;
-    if (starter_hud_) starter_hud_->set_visible(has_any);
-    if (bar_badge_row_) bar_badge_row_->set_visible(has_any);
+    bar_badge_row_->set_visible(has_any);
 }
 
-void PlayerScreen::show_controls() {
-    if (Ui *u = this->ui()) last_input_ms_ = u->now_ms();
+void PlayerScreen::update_right_buttons_visibility() {
+    size_t audio_tracks = 0;
+    size_t sub_tracks = 0;
+    for (const auto &t : tracks_) {
+        if (t.type == TrackType::Audio) ++audio_tracks;
+        else if (t.type == TrackType::Subtitle && t.subtitle != SubtitleKind::None) ++sub_tracks;
+    }
+    if (aspect_btn_) aspect_btn_->set_visible(stream_w_ > 0 && stream_h_ > 0);
+    if (episodes_btn_) episodes_btn_->set_visible(target_.episodes.size() > 1);
+    if (sources_btn_) sources_btn_->set_visible(!links_.empty());
+    if (subtitles_btn_) subtitles_btn_->set_visible(!subtitles_.empty() || sub_tracks > 0);
+    if (audio_btn_) audio_btn_->set_visible(audio_tracks > 0);
+}
+
+void PlayerScreen::show_controls(bool reset_focus) {
+    if (Ui *u = this->ui()) {
+        last_input_ms_ = u->now_ms();
+        if (reset_focus && center_play_) u->focus(center_play_);
+    }
+}
+
+void PlayerScreen::hide_controls(Ui &ui) {
+    last_input_ms_ = ui.now_ms() - player_tokens::kControlsHideMs - 100.0;
+    if (center_play_) ui.focus(center_play_);
+}
+
+int PlayerScreen::seek_seconds(bool controls_hidden) const {
+    const long long s = s_.settings->get_int(controls_hidden ? settings::kSeekOff : settings::kSeekOn, 10);
+    return static_cast<int>(s > 0 && s <= 600 ? s : 10);
+}
+
+int64_t PlayerScreen::seek_us(bool controls_hidden) const {
+    return static_cast<int64_t>(seek_seconds(controls_hidden)) * 1000000LL;
+}
+
+void PlayerScreen::trigger_skip(Ui &ui, bool forward, bool show_feedback) {
+    if (!controller_) return;
+    const bool hidden = hud_alpha_.value < 0.5f;
+    const int delta_s = seek_seconds(hidden);
+    controller_->seek_relative(forward ? static_cast<int64_t>(delta_s) * 1000000LL
+                                       : -static_cast<int64_t>(delta_s) * 1000000LL);
+    if (show_feedback && seek_feedback_) {
+        seek_feedback_->trigger(forward, delta_s, ui.now_ms());
+    }
 }
 
 bool PlayerScreen::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
     if (!controller_ || e.phase == Phase::Release) return false;
-    const bool hidden = bar_->opacity() < 0.5f;
-    // Down on the bar's bottom row hides it at once (issue #44).
-    if (!hidden && e.action == Action::Down && buttons_row_ != nullptr && ui.focused() != nullptr &&
+    if (episode_sidebar_ && episode_sidebar_->is_open()) return false;
+
+    const bool hidden = hud_alpha_.value < 0.5f;
+    if (hidden) {
+        // Task 12 & 16: Controls hidden — do NOT open controls on Left/Right/Rewind/FastForward/PlayPause/OK!
+        switch (e.action) {
+            case Action::PlayPause:
+                if (e.phase == Phase::Press) controller_->toggle_pause();
+                return true;
+            case Action::Play:
+                controller_->play();
+                return true;
+            case Action::Pause:
+                controller_->pause();
+                return true;
+            case Action::Rewind:
+            case Action::Left:
+                trigger_skip(ui, false, true);
+                return true;
+            case Action::FastForward:
+            case Action::Right:
+                trigger_skip(ui, true, true);
+                return true;
+            case Action::Confirm:
+                if (skip_intro_pill_ && skip_intro_pill_->visible() && skip_intro_pill_->active()) {
+                    skip_intro_pill_->click(ui);
+                    return true;
+                }
+                if (next_ep_pill_ && next_ep_pill_->visible() && next_ep_pill_->active()) {
+                    next_ep_pill_->click(ui);
+                    return true;
+                }
+                if (e.phase == Phase::Press) {
+                    if (controller_->state() == PlayState::Playing) {
+                        controller_->pause();
+                        show_controls(true);
+                    } else {
+                        controller_->play();
+                    }
+                }
+                return true;
+            case Action::Up:
+            case Action::Down:
+                show_controls(true);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // Controls are visible:
+    if (e.action == Action::Down && buttons_row_ != nullptr && ui.focused() != nullptr &&
         buttons_row_->is_ancestor_of(ui.focused())) {
-        last_input_ms_ = ui.now_ms() - kControlsHideMs;
+        hide_controls(ui);
         return true;
     }
-    show_controls();
+    show_controls(false);
     switch (e.action) {
         case Action::PlayPause:
             if (e.phase == Phase::Press) controller_->toggle_pause();
             return true;
-        case Action::Play: controller_->play(); return true;
-        case Action::Pause: controller_->pause(); return true;
-        case Action::Rewind: controller_->seek_relative(-seek_us(hidden)); return true;
-        case Action::FastForward: controller_->seek_relative(seek_us(hidden)); return true;
-        case Action::Confirm:
-            if (!hidden) return false;
-            if (e.phase == Phase::Press) controller_->toggle_pause();
+        case Action::Play:
+            controller_->play();
             return true;
-        case Action::Left:
-            if (!hidden) return false;
-            controller_->seek_relative(-seek_us(true));
+        case Action::Pause:
+            controller_->pause();
             return true;
-        case Action::Right:
-            if (!hidden) return false;
-            controller_->seek_relative(seek_us(true));
+        case Action::Rewind:
+            trigger_skip(ui, false, false);
             return true;
-        case Action::Up:
-        case Action::Down:
-            if (!hidden) return false;
-            ui.focus(pause_);
+        case Action::FastForward:
+            trigger_skip(ui, true, false);
             return true;
-        default: return false;
+        default:
+            return false;
     }
 }
 
@@ -653,13 +909,36 @@ void PlayerScreen::update(Ui &ui, float dt) {
         ended_pending_ = false;
         if (duration_us_ != kNoTime) position_us_ = duration_us_;
         save_position();
-        // PlayerView: the next episode starts by itself only with autoplay_next_key on (the default).
         if (!target_.queue.empty() && s_.settings->get_bool(settings::kAutoplayNext, true)) {
             play_next(ui);
             return;
         }
     }
     if (!controller_) return;
+
+    // Keep spiral skip icons synced with Settings
+    const int sec = seek_seconds(false);
+    center_rew_->set_seconds(sec);
+    center_fwd_->set_seconds(sec);
+    bot_rew_->set_seconds(sec);
+    bot_fwd_->set_seconds(sec);
+
+    // Only reset 5s timer when pointer actually moves (not while stationary)
+    if (ui.pointer_active()) {
+        const wnk::Point p = ui.pointer_position();
+        if (p.x != last_pointer_pos_.x || p.y != last_pointer_pos_.y) {
+            last_pointer_pos_ = p;
+            show_controls(false);
+        }
+    }
+
+    // Reset focus to Play/Pause when a popup dialog closes
+    const bool dialog_open = ui.top_dialog() != nullptr;
+    if (dialog_was_open_ && !dialog_open) {
+        show_controls(true);
+    }
+    dialog_was_open_ = dialog_open;
+
     const PlaybackSnapshot s = controller_->snapshot();
     position_us_ = s.position_us;
     if (s.duration_us > 0) duration_us_ = s.duration_us;
@@ -679,47 +958,105 @@ void PlayerScreen::update(Ui &ui, float dt) {
     } else if (screen_on_.held()) {
         screen_on_.release();
     }
-    spinner_->set_visible(busy);
-    poll_torrent(ui);
-    status_->set_text(s.state == PlayState::Playing ? "" : play_state_name(s.state));
-    pause_->set_icon(s.state == PlayState::Paused ? "play" : "pause");
-    const bool live = s.duration_us == kNoTime && (s.info.container == "dash" || s.info.container == "hls");
-    progress_->set_times(s.position_us, s.duration_us);
-    // While scrubbing the time shows the target (Media3 updates exo_position on every scrub move).
-    time_->set_text(clock_text(progress_->shown_position()) + " / " + (live ? std::string("LIVE") : clock_text(s.duration_us)));
-    // The bar stays while paused, ended or failed, over a dialog and while scrubbing. Opening and
-    // seeking do not hold it (the spinner shows those): with slow sources it stayed up for 20 s.
-    // The countdown restarts when playback starts or resumes, not only on a key press (issue #44).
-    const bool playing = s.state == PlayState::Playing;
-    if (playing && !was_playing_) last_input_ms_ = ui.now_ms();
-    was_playing_ = playing;
-    const bool keep = s.state == PlayState::Paused || s.state == PlayState::Ended || s.state == PlayState::Error ||
-                      s.state == PlayState::Stopped || ui.top_dialog() != nullptr || progress_->scrubbing();
-    const bool visible = keep || ui.now_ms() - last_input_ms_ < kControlsHideMs;
-    progress_->set_active(visible);
-    bar_->set_opacity(visible ? 1.0f : 0.0f);
-    subs_view_->set_bottom_margin(visible ? 0.34f : 0.07f);
 
-    if (starter_hud_ && starter_hud_->visible()) {
-        if (playback_start_ms_ > 0) {
-            const double elapsed = ui.now_ms() - playback_start_ms_;
-            if (elapsed < 4000) {
-                starter_hud_->set_opacity(1.0f);
-            } else if (elapsed < 5000) {
-                const float fade = static_cast<float>(1.0 - (elapsed - 4000) / 1000.0);
-                starter_hud_->set_opacity(std::clamp(fade, 0.0f, 1.0f));
-            } else {
-                const bool controls_shown = bar_->opacity() > 0.5f;
-                starter_hud_->set_opacity(controls_shown ? 0.9f : 0.0f);
-            }
+    // Task 2: While loading/buffering, hide the 3 center buttons and show only the frosted spinner
+    spinner_->set_visible(busy);
+    center_row_->set_visible(!busy);
+
+    poll_torrent(ui);
+
+    const bool paused = s.state == PlayState::Paused;
+    center_play_->set_icon(paused ? "play" : "pause");
+    center_play_->set_label(paused ? "Play" : "Pause");
+    bot_play_->set_icon(paused ? "play" : "pause");
+    bot_play_->set_label(paused ? "Play" : "Pause");
+
+    const bool live = s.duration_us == kNoTime && (s.info.container == "dash" || s.info.container == "hls");
+    timeline_->set_times(s.position_us, s.duration_us, live, show_remaining_);
+
+    // Task 14: Auto-hide after 5s of no input (playing OR paused), unless popup/sidebar/scrub/error/ended
+    const bool sidebar_open = episode_sidebar_ && episode_sidebar_->is_open();
+    const bool keep = s.state == PlayState::Ended || s.state == PlayState::Error ||
+                      s.state == PlayState::Stopped || dialog_open ||
+                      timeline_->seek_bar().scrubbing() || sidebar_open;
+    const bool visible = keep || (ui.now_ms() - last_input_ms_ < player_tokens::kControlsHideMs);
+
+    if (visible != was_controls_visible_) {
+        was_controls_visible_ = visible;
+        if (center_play_) ui.focus(center_play_);
+    }
+
+    timeline_->seek_bar().set_active(visible && !sidebar_open);
+    hud_alpha_.target = visible ? 1.0f : 0.0f;
+    hud_alpha_.step(dt);
+    hud_->set_opacity(hud_alpha_.value);
+    hud_->set_translation({0.0f, (1.0f - hud_alpha_.value) * player_tokens::kControlsHideShiftY});
+    hud_->set_visible(hud_alpha_.value > 0.02f);
+
+    // Shared backdrop frost scrim
+    scrim_alpha_.target = sidebar_open ? 1.0f : 0.0f;
+    scrim_alpha_.step(dt);
+    shared_scrim_->set_opacity(scrim_alpha_.value);
+    shared_scrim_->set_visible(scrim_alpha_.value > 0.01f);
+
+    // Skip Intro & Next Episode pills (work in minimal mode even when HUD is hidden)
+    const bool in_intro = intro_start_us_ >= 0 && intro_end_us_ > intro_start_us_ &&
+                          position_us_ >= intro_start_us_ && position_us_ < intro_end_us_ &&
+                          !skip_intro_pill_->cancelled();
+    if (in_intro && !skip_intro_pill_->active()) skip_intro_pill_->start(ui.now_ms());
+    skip_intro_pill_->set_visible(in_intro);
+
+    const bool in_next_window = !target_.queue.empty() && duration_us_ > 0 && position_us_ >= 0 &&
+                                (duration_us_ - position_us_) <= player_tokens::kNextEpisodeLeadUs &&
+                                !next_ep_pill_->cancelled();
+    if (in_next_window && !next_ep_pill_->active()) next_ep_pill_->start(ui.now_ms());
+    next_ep_pill_->set_visible(in_next_window);
+
+    pills_layer_->set_visible(in_intro || in_next_window);
+
+    // Title block animates smoothly upward when Skip Intro pill is visible
+    title_shift_y_.target = in_intro ? -66.0f : 0.0f;
+    title_shift_y_.step(dt);
+    title_block_->set_translation({0.0f, title_shift_y_.value});
+
+    subs_view_->set_bottom_margin(visible ? 0.34f : 0.07f);
+}
+
+void PlayerScreen::toggle_aspect_mode() {
+    const AspectMode next = (aspect_mode_ == AspectMode::Original) ? AspectMode::Fill : AspectMode::Original;
+    apply_aspect_mode(next);
+}
+
+void PlayerScreen::apply_aspect_mode(AspectMode mode) {
+    aspect_mode_ = mode;
+    if (aspect_btn_) {
+        if (mode == AspectMode::Fill) {
+            aspect_btn_->set_icon("aspect-orig");
+            aspect_btn_->set_label("Original");
         } else {
-            starter_hud_->set_opacity(1.0f);
+            aspect_btn_->set_icon("aspect");
+            aspect_btn_->set_label("Fit to screen");
         }
+    }
+    if (!controller_) return;
+    if (mode == AspectMode::Fill && stream_w_ > 0 && stream_h_ > 0) {
+        const float canvas_ar = 1920.0f / 1080.0f;
+        const float video_ar = static_cast<float>(stream_w_) / static_cast<float>(stream_h_);
+        if (video_ar > canvas_ar) {
+            const float w = 1080.0f * video_ar;
+            controller_->set_video_area({(1920.0f - w) * 0.5f, 0.0f, w, 1080.0f});
+        } else {
+            const float h = 1920.0f / video_ar;
+            controller_->set_video_area({0.0f, (1080.0f - h) * 0.5f, 1920.0f, h});
+        }
+    } else {
+        controller_->set_video_area({0, 0, 1920, 1080});
     }
 }
 
 void PlayerScreen::open_sources(Ui &ui) {
     auto d = std::make_unique<GlassDialog>("Sources", loading_ ? "Still loading links…" : std::string());
+    d->set_player_style(true);
     Dialog *dlg = d.get();
     auto &scroll = d->body().add<ScrollView>();
     scroll.set_height(Dim::fixed(560));
@@ -738,6 +1075,7 @@ void PlayerScreen::open_sources(Ui &ui) {
                 play_link(u, i);
             }
         }, 60);
+        b.set_selected(i == current_);
         b.name = "sources." + std::to_string(i);
         if (i == current_) current = &b;
     }
@@ -748,36 +1086,46 @@ void PlayerScreen::open_sources(Ui &ui) {
 
 void PlayerScreen::open_subtitles(Ui &ui) {
     auto d = std::make_unique<GlassDialog>("Subtitles");
+    d->set_player_style(true);
     Dialog *dlg = d.get();
     auto &scroll = d->body().add<ScrollView>();
     scroll.set_height(Dim::fixed(560));
     auto &list = scroll.add<Column>(8);
     const int embedded = controller_ ? controller_->subtitle_track() : -1;
-    list.add<PillButton>("Off", external_sub_ < 0 && embedded < 0 ? "check" : "", PillButton::Style::Glass, [this, dlg](Ui &u) {
-        external_sub_ = -1;
-        if (controller_) controller_->set_subtitle_track(-1);
-        dlg->dismiss(u);
-    }, 60);
+    auto &off = list.add<PillButton>("Off", external_sub_ < 0 && embedded < 0 ? "check" : "", PillButton::Style::Glass,
+                                     [this, dlg](Ui &u) {
+                                         external_sub_ = -1;
+                                         if (controller_) controller_->set_subtitle_track(-1);
+                                         dlg->dismiss(u);
+                                     },
+                                     60);
+    off.set_selected(external_sub_ < 0 && embedded < 0);
     for (size_t i = 0; i < subtitles_.size(); i++) {
         const auto &sub = subtitles_[i];
-        list.add<PillButton>(sub.lang.empty() ? "Subtitle " + std::to_string(i + 1) : sub.lang,
-                             external_sub_ == static_cast<int>(i) ? "check" : "", PillButton::Style::Glass,
-                             [this, dlg, i](Ui &u) {
-                                 dlg->dismiss(u);
-                                 select_external_subtitle(u, i);
-                             }, 60)
-            .name = "subs.file." + std::to_string(i);
+        const bool sel = external_sub_ == static_cast<int>(i);
+        auto &b = list.add<PillButton>(sub.lang.empty() ? "Subtitle " + std::to_string(i + 1) : sub.lang,
+                                       sel ? "check" : "", PillButton::Style::Glass,
+                                       [this, dlg, i](Ui &u) {
+                                           dlg->dismiss(u);
+                                           select_external_subtitle(u, i);
+                                       },
+                                       60);
+        b.set_selected(sel);
+        b.name = "subs.file." + std::to_string(i);
     }
     for (const TrackInfo &t : tracks_) {
         if (t.type != TrackType::Subtitle || t.subtitle == SubtitleKind::None) continue;
         const int index = t.index;
-        list.add<PillButton>(track_name(t), external_sub_ < 0 && embedded == index ? "check" : "", PillButton::Style::Glass,
-                             [this, dlg, index](Ui &u) {
-                                 external_sub_ = -1;
-                                 if (controller_) controller_->set_subtitle_track(index);
-                                 dlg->dismiss(u);
-                             }, 60)
-            .name = "subs.track." + std::to_string(index);
+        const bool sel = external_sub_ < 0 && embedded == index;
+        auto &b = list.add<PillButton>(track_name(t), sel ? "check" : "", PillButton::Style::Glass,
+                                       [this, dlg, index](Ui &u) {
+                                           external_sub_ = -1;
+                                           if (controller_) controller_->set_subtitle_track(index);
+                                           dlg->dismiss(u);
+                                       },
+                                       60);
+        b.set_selected(sel);
+        b.name = "subs.track." + std::to_string(index);
     }
     d->add_button("Sync", [this](Ui &u) { open_subtitle_delay(u); });
     d->add_button("Close");
@@ -790,8 +1138,6 @@ void PlayerScreen::select_external_subtitle(Ui &ui, size_t index) {
     req.url = core::canonical_http_url(subtitles_[index].url);
     req.max_response_bytes = 8u << 20;
     req.timeout_ms = 30000;
-    // CS3IPlayer.createOnlineSource(sub.headers): CloudStream's user agent unless the plugin's
-    // headers name one, then those headers.
     req.headers.clear();
     bool own_agent = false;
     for (const auto &[k, v] : subtitles_[index].headers) {
@@ -823,8 +1169,6 @@ void PlayerScreen::select_external_subtitle(Ui &ui, size_t index) {
 }
 
 void PlayerScreen::auto_select_subtitles() {
-    // GeneratorPlayer.autoSelectFromSettings: the first subtitle (by name) in the chosen language,
-    // the plugin's files first, then the stream's own tracks. Once per player; "None" turns nothing on.
     if (subs_auto_done_ || !controller_) return;
     subs_auto_done_ = true;
     const std::string tag = settings::subtitle_language(*s_.settings);
@@ -849,8 +1193,8 @@ void PlayerScreen::auto_select_subtitles() {
 }
 
 void PlayerScreen::open_subtitle_delay(Ui &ui) {
-    // CloudStream's subtitle offset: positive shows each line later, negative earlier.
     auto d = std::make_unique<GlassDialog>("Subtitle sync", "Left and Right move the subtitles by a tenth of a second: positive shows them later, negative earlier.");
+    d->set_player_style(true);
     auto &slider = d->body().add<Slider>("Delay", -10.0f, 10.0f, 0.1f, static_cast<float>(sub_delay_us_) / 1e6f,
                                          [this](Ui &, float v) { sub_delay_us_ = std::llround(v * 10.0f) * 100000; });
     slider.set_format([](float v) {
@@ -867,34 +1211,35 @@ void PlayerScreen::open_subtitle_delay(Ui &ui) {
     ui.focus(sp);
 }
 
-int64_t PlayerScreen::seek_us(bool controls_hidden) const {
-    const long long s = s_.settings->get_int(controls_hidden ? settings::kSeekOff : settings::kSeekOn, 10);
-    return (s > 0 && s <= 600 ? s : 10) * 1000000LL;
-}
-
 void PlayerScreen::open_audio(Ui &ui) {
     if (!controller_) return;
     const PlaybackSnapshot snap = controller_->snapshot();
     auto d = std::make_unique<GlassDialog>("Audio");
+    d->set_player_style(true);
     Dialog *dlg = d.get();
     size_t count = 0;
+    View *current = nullptr;
     for (const TrackInfo &t : tracks_) {
         if (t.type != TrackType::Audio) continue;
         ++count;
         const int index = t.index;
-        d->body().add<PillButton>(track_name(t), index == snap.audio_track ? "check" : "", PillButton::Style::Glass,
-                                  [this, dlg, index](Ui &u) {
-                                      if (controller_) controller_->set_audio_track(index);
-                                      dlg->dismiss(u);
-                                  }, 60);
+        const bool sel = index == snap.audio_track;
+        auto &b = d->body().add<PillButton>(track_name(t), sel ? "check" : "", PillButton::Style::Glass,
+                                            [this, dlg, index](Ui &u) {
+                                                if (controller_) controller_->set_audio_track(index);
+                                                dlg->dismiss(u);
+                                            },
+                                            60);
+        b.set_selected(sel);
+        if (sel) current = &b;
     }
     if (count == 0) d->body().add<Label>("No audio tracks to choose from.").set_muted(true);
     d->add_button("Close");
     ui.show_dialog(std::move(d));
+    if (current) ui.focus(current);
 }
 
 void PlayerScreen::save_position() {
-    // Only real progress of a known length (live streams have none).
     if (!started_ || position_us_ == kNoTime || duration_us_ == kNoTime || duration_us_ <= 0 || position_us_ < 0) return;
     if (target_.show.url.empty()) return;
     library::EpisodeRef cur{target_.data, target_.subtitle, target_.season, target_.episode};
@@ -908,7 +1253,6 @@ void PlayerScreen::save_position() {
 
 void PlayerScreen::play_next(Ui &ui) {
     if (target_.queue.empty()) return;
-    // The episode after this one; with the full list known, by position in it.
     if (target_.index + 1 < target_.episodes.size()) {
         WNK_LOGI(kCat, "player: next episode");
         play_episode(ui, target_.index + 1);
@@ -927,7 +1271,6 @@ void PlayerScreen::play_next(Ui &ui) {
 }
 
 void PlayerScreen::play_episode(Ui &ui, size_t index) {
-    // GeneratorPlayer.loadThisEpisode: the player starts over with that episode.
     if (index >= target_.episodes.size()) return;
     save_position();
     app::PlayTarget t = target_;
@@ -942,28 +1285,9 @@ void PlayerScreen::play_episode(Ui &ui, size_t index) {
 }
 
 void PlayerScreen::open_episodes(Ui &ui) {
-    auto d = std::make_unique<GlassDialog>("Episodes");
-    Dialog *dlg = d.get();
-    auto &scroll = d->body().add<ScrollView>();
-    scroll.set_width(Dim::fixed(GlassDialog::kContentWidth)).set_height(Dim::fixed(600));
-    auto &list = scroll.add<Column>(8);
-    View *current = nullptr;
-    for (size_t i = 0; i < target_.episodes.size(); i++) {
-        const auto &e = target_.episodes[i];
-        const auto p = s_.library->get().view_pos(target_.provider, e.data);
-        const int pct = p && p->duration_ms > 0 ? static_cast<int>(library::visual_progress(*p) * 100) : 0;
-        // A long title ends in an ellipsis inside the panel; the progress after it stays whole.
-        auto &b = list.add<PillButton>(e.name, i == target_.index ? "play" : "", PillButton::Style::Glass, [this, dlg, i](Ui &u) {
-            dlg->dismiss(u);
-            if (i != target_.index) play_episode(u, i);
-        }, 60);
-        if (pct > 0) b.set_suffix("  ·  " + std::to_string(pct) + " %");
-        b.name = "episodes." + std::to_string(i);
-        if (i == target_.index) current = &b;
-    }
-    d->add_button("Close");
-    ui.show_dialog(std::move(d));
-    if (current) ui.focus(current);
+    if (!episode_sidebar_) return;
+    scrim_alpha_.target = 1.0f;
+    episode_sidebar_->open(ui);
 }
 
 void PlayerScreen::pause_for_background() {
