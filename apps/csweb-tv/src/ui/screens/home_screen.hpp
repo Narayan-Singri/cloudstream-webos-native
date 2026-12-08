@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Home (Apple TV Silo-style redesign), preserving CloudStream's HomeFragment/HomeViewModel logic:
-//   - full-screen 16:9 hero backdrop fixed behind the page, cross-fading to a pre-blurred copy as
-//     scroll progress p goes 0 -> 1;
-//   - bottom-left hero block (title, meta, 2-3 line plot, optional tagline, white "Details" pill +
-//     next-hero frosted circle) and bottom-center carousel pagination dots aligned with the buttons;
-//   - first row ("Continue Watching", or next non-empty row) peeks into the bottom of the screen;
-//   - double-blur band directly beneath the unmodified TopBar/NavBar;
-//   - 5-minute auto-advance timer (paused when scrolled/backgrounded), prev/current/next prefetching,
-//     and Magic Remote pointer edge-zone navigation with dwell + lock.
+// Home (Apple TV Silo-style redesign), preserving CloudStream's HomeFragment/HomeViewModel logic.
 #pragma once
 
 #include "app/router.hpp"
@@ -27,10 +19,13 @@
 namespace csweb::ui {
 
 class EdgeHintOverlay;
+class GoUpButton;
 class HeaderBlurBand;
 class HeroBackdropLayer;
 class HeroDots;
+class HomeRail;
 class PillButton;
+class RowHeader;
 class TopBar;
 
 class HomeScreen : public wnk::ui::Screen {
@@ -44,6 +39,7 @@ class HomeScreen : public wnk::ui::Screen {
 
  protected:
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+    bool on_wheel(wnk::ui::Ui &ui, float notches) override;
     void update(wnk::ui::Ui &ui, float dt) override;
 
  private:
@@ -51,8 +47,8 @@ class HomeScreen : public wnk::ui::Screen {
         std::string name;
         bool horizontal = false;
         std::vector<runtime::SearchResult> items;
-        wnk::ui::Label *title = nullptr;
-        wnk::ui::CollectionView *rail = nullptr;
+        RowHeader *header = nullptr;
+        HomeRail *rail = nullptr;
     };
     struct PendingSection {
         int index;
@@ -81,7 +77,10 @@ class HomeScreen : public wnk::ui::Screen {
     void cancel_requests();
     void rebuild_resume();
     void update_because();
-    wnk::ui::View *first_row_rail() const;
+    void sync_dots_header();
+    std::vector<HomeRail *> visible_rails() const;
+    bool step_row(wnk::ui::Ui &ui, int delta);
+    void scroll_back_to_top(wnk::ui::Ui &ui);
 
     app::Services &s_;
     std::string provider_;
@@ -99,19 +98,19 @@ class HomeScreen : public wnk::ui::Screen {
     bool loading_ = false;
     bool ready_ = false;
     bool hero_img_logged_ = false;
-    float scroll_p_ = 0.0f;  // normalized 0..1 scroll-to-blur progress
+    float scroll_p_ = 0.0f;
 
-    // Info-block cross-fade state on carousel switch
+    float wheel_accum_ = 0.0f;
+    double last_wheel_step_ms_ = 0.0;
+
     bool info_fading_ = false;
     float info_fade_t_ = 1.0f;
     bool info_swapped_ = false;
     runtime::Details pending_hero_details_;
 
-    // Pointer edge-zone navigation state
-    int edge_side_ = 0;           // -1 left, +1 right, 0 none
+    int edge_side_ = 0;
     double edge_dwell_ms_ = 0.0;
     double edge_lock_until_ms_ = 0.0;
-    bool edge_needs_rearm_ = false;
 
     mutable std::mt19937 rng_{std::random_device{}()};
 
@@ -130,6 +129,7 @@ class HomeScreen : public wnk::ui::Screen {
     wnk::ui::Column *hero_ = nullptr;
     wnk::ui::Label *hero_title_ = nullptr, *hero_meta_ = nullptr, *hero_plot_ = nullptr, *hero_tagline_ = nullptr;
     PillButton *hero_play_ = nullptr, *hero_next_ = nullptr;
+    std::unique_ptr<HeroDots> hero_dots_owned_;
     HeroDots *hero_dots_ = nullptr;
     runtime::SearchResult hero_item_;
     wnk::ui::Column *state_ = nullptr;
@@ -137,10 +137,11 @@ class HomeScreen : public wnk::ui::Screen {
     PillButton *state_button_ = nullptr;
     StateAction state_action_ = StateAction::None;
     wnk::ui::Column *rows_box_ = nullptr;
-    wnk::ui::Row *resume_title_ = nullptr;
-    wnk::ui::CollectionView *resume_rail_ = nullptr;
-    wnk::ui::Label *because_title_ = nullptr;
-    wnk::ui::CollectionView *because_rail_ = nullptr;
+    RowHeader *resume_header_ = nullptr;
+    HomeRail *resume_rail_ = nullptr;
+    RowHeader *because_header_ = nullptr;
+    HomeRail *because_rail_ = nullptr;
+    GoUpButton *go_up_ = nullptr;
     std::vector<runtime::SearchResult> because_items_;
     std::string because_provider_, because_key_;
     bool because_loading_ = false;

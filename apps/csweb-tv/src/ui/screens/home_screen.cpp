@@ -43,7 +43,6 @@ float smoothstep01(float edge0, float edge1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-// Shimmering skeleton matching the full-screen hero + peeking first row layout.
 class HomeSkeleton : public View {
  public:
     explicit HomeSkeleton(const std::vector<library::Resume> &resume) : resume_(resume) { set_width(Dim::fill()); }
@@ -95,163 +94,279 @@ class HomeSkeleton : public View {
     const std::vector<library::Resume> &resume_;
 };
 
+std::vector<uint8_t> make_up_chevron_rgba(int size) {
+    std::vector<uint8_t> rgba(static_cast<size_t>(size) * size * 4, 0);
+    const float cx = size * 0.5f;
+    const float cy = size * 0.52f;
+    const float arm = size * 0.24f;
+    const float stroke = std::max(2.6f, size * 0.072f);
+    auto seg_dist = [](float px, float py, float x0, float y0, float x1, float y1) {
+        const float vx = x1 - x0, vy = y1 - y0;
+        const float wx = px - x0, wy = py - y0;
+        const float len2 = vx * vx + vy * vy;
+        const float t = len2 > 0 ? std::clamp((wx * vx + wy * vy) / len2, 0.0f, 1.0f) : 0.0f;
+        return std::hypot(px - (x0 + t * vx), py - (y0 + t * vy));
+    };
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const float px = x + 0.5f, py = y + 0.5f;
+            const float d1 = seg_dist(px, py, cx - arm, cy + arm * 0.45f, cx, cy - arm * 0.55f);
+            const float d2 = seg_dist(px, py, cx, cy - arm * 0.55f, cx + arm, cy + arm * 0.45f);
+            const float d = std::min(d1, d2) - stroke * 0.5f;
+            const float cov = std::clamp(0.75f - d, 0.0f, 1.0f);
+            if (cov <= 0.0f) continue;
+            uint8_t *o = &rgba[(static_cast<size_t>(y) * size + x) * 4];
+            o[0] = o[1] = o[2] = 255;
+            o[3] = static_cast<uint8_t>(std::lround(cov * 255.0f));
+        }
+    }
+    return rgba;
+}
+
 }  // namespace
 
 // ====================================================================================================
-// HeroBackdropLayer: fixed 1920x1080 full-bleed sharp + pre-blurred layers cross-dissolved on decode
+// HeroBackdropLayer: fixed two-slot GPU cross-dissolve (first paint immediate, 900ms cross-fade)
 // ====================================================================================================
 class HeroBackdropLayer : public View {
  public:
-    HeroBackdropLayer() {
+    using FailedFn = std::function<void(const std::string &failed_url)>;
+
+    explicit HeroBackdropLayer(FailedFn on_failed = {}) : on_failed_(std::move(on_failed)) {
         set_width(Dim::fill());
         set_height(Dim::fill());
-        prev_img_ = &add<ImageView>();
-        prev_img_->set_fit(ImageFit::Cover);
-        prev_img_->set_visible(false);
-
-        curr_img_ = &add<ImageView>();
-        curr_img_->set_fit(ImageFit::Cover);
-        curr_img_->set_visible(false);
     }
 
     ~HeroBackdropLayer() override {
+        if (auto *imgs = glass::images()) {
+            if (in_ticket_ != 0) imgs->cancel(in_ticket_);
+        }
         if (renderer_ != nullptr) {
-            if (blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(blur_tex_);
-            if (prev_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(prev_blur_tex_);
+            if (out_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_tex_);
+            if (in_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_tex_);
+            if (out_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_blur_tex_);
+            if (in_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_blur_tex_);
         }
     }
 
-    void set_url(const std::string &url) {
-        if (url == url_) return;
-        if (!url_.empty() && curr_img_->state() == ImageView::State::Ready) {
-            prev_img_->set_url(url_);
-            prev_img_->set_visible(true);
-            prev_img_->set_opacity(1.0f);
-            if (prev_blur_tex_ != wnk::render::kNoTexture && renderer_ != nullptr) {
-                renderer_->destroy_texture(prev_blur_tex_);
-            }
-            prev_blur_tex_ = blur_tex_;
-            blur_tex_ = wnk::render::kNoTexture;
-            blur_id_ = 0;
-            // Wait until incoming image is decoded before starting the 900ms cross-dissolve (no pop/blank).
-            waiting_decode_ = true;
-            crossfade_t_ = 0.0f;
-            curr_img_->set_opacity(0.0f);
-        } else {
-            prev_img_->set_visible(false);
-            waiting_decode_ = false;
-            crossfade_t_ = 1.0f;
-            curr_img_->set_opacity(1.0f);
-        }
-        url_ = url;
-        curr_img_->set_url(url);
-        curr_img_->set_visible(!url.empty());
-        blur_.set_url(url);
-    }
-
-    void set_blur_progress(float p) { p_ = std::clamp(p, 0.0f, 1.0f); }
-
-    bool is_settled() const {
-        return curr_img_->url().empty() || curr_img_->state() == ImageView::State::Ready ||
-               curr_img_->state() == ImageView::State::Failed;
-    }
-
- protected:
-    void layout_content(Ui &ui, const wnk::Rect &content) override {
-        prev_img_->layout(ui, content);
-        curr_img_->layout(ui, content);
-    }
-
-    void update(Ui &, float dt) override {
-        if (waiting_decode_) {
-            if (curr_img_->state() == ImageView::State::Ready || curr_img_->state() == ImageView::State::Failed ||
-                curr_img_->url().empty()) {
-                waiting_decode_ = false;
-                crossfade_t_ = 0.0f;
-            } else {
-                curr_img_->set_opacity(0.0f);
-                return;
+    void set_url(const std::string &url, double now_ms = 0.0) {
+        if (url == curr_url_) return;
+        curr_url_ = url;
+        if (auto *imgs = glass::images()) {
+            if (in_ticket_ != 0) {
+                imgs->cancel(in_ticket_);
+                in_ticket_ = 0;
             }
         }
-        if (crossfade_t_ < 1.0f) {
-            crossfade_t_ = std::min(1.0f, crossfade_t_ + dt / home_tokens::kHeroBackdropCrossfadeSec);
-            const float cf = smoothstep01(0.0f, 1.0f, crossfade_t_);
-            curr_img_->set_opacity(cf);
-            if (prev_img_->visible()) {
-                // Keep outgoing layer solid beneath incoming fade-in, or fade out smoothly at end.
-                prev_img_->set_opacity(1.0f - cf * 0.25f);
-                if (crossfade_t_ >= 1.0f) {
-                    prev_img_->set_visible(false);
-                    prev_img_->set_url({});
-                    if (prev_blur_tex_ != wnk::render::kNoTexture && renderer_ != nullptr) {
-                        renderer_->destroy_texture(prev_blur_tex_);
-                        prev_blur_tex_ = wnk::render::kNoTexture;
-                    }
-                }
-            }
-        } else {
-            curr_img_->set_opacity(1.0f);
+        in_rgba_.reset();
+        in_w_ = in_h_ = 0;
+        in_ready_ = false;
+        in_dirty_ = false;
+        if (renderer_ != nullptr && in_tex_ != wnk::render::kNoTexture) {
+            renderer_->destroy_texture(in_tex_);
+            in_tex_ = wnk::render::kNoTexture;
         }
-    }
+        if (renderer_ != nullptr && in_blur_tex_ != wnk::render::kNoTexture) {
+            renderer_->destroy_texture(in_blur_tex_);
+            in_blur_tex_ = wnk::render::kNoTexture;
+        }
+        in_blur_id_ = 0;
 
-    void draw_over(Ui &ui) override {
-        const wnk::Rect f = frame();
-        if (url_.empty()) {
-            ui.renderer().fill_rect(f, ui.fade(theme::kBackground));
+        if (url.empty()) {
+            if (renderer_ != nullptr && out_tex_ != wnk::render::kNoTexture) {
+                renderer_->destroy_texture(out_tex_);
+                out_tex_ = wnk::render::kNoTexture;
+            }
+            if (renderer_ != nullptr && out_blur_tex_ != wnk::render::kNoTexture) {
+                renderer_->destroy_texture(out_blur_tex_);
+                out_blur_tex_ = wnk::render::kNoTexture;
+            }
+            out_w_ = out_h_ = 0;
+            settled_ = true;
             return;
         }
-        auto &r = ui.renderer();
-        const auto &b = blur_.image();
-        if (b && b->width > 0 && b->id != blur_id_) {
-            if (renderer_ != nullptr && blur_tex_ != wnk::render::kNoTexture) {
-                renderer_->destroy_texture(blur_tex_);
-            }
-            renderer_ = &r;
-            blur_id_ = b->id;
-            blur_tex_ = r.create_texture(b->width, b->height, b->rgba.data());
+
+        settled_ = false;
+        load_start_ms_ = now_ms;
+        in_blur_.set_url(url);
+        if (auto *imgs = glass::images()) {
+            in_ticket_ = imgs->request({url, 1920, 1080}, life_.weak(), [this, url](wnk::image::ImageResult r) {
+                in_ticket_ = 0;
+                if (url != curr_url_) return;
+                settled_ = true;
+                if (r.error != wnk::image::ImageError::None || !r.image) {
+                    WNK_LOGW(kCat, "hero backdrop failed to load: %s", url.c_str());
+                    if (out_tex_ != wnk::render::kNoTexture && on_failed_) on_failed_(url);
+                    return;
+                }
+                in_rgba_ = r.image;
+                in_w_ = r.image->width;
+                in_h_ = r.image->height;
+                in_dirty_ = true;
+                in_ready_ = true;
+                // First hero paints immediately at opacity 1; subsequent changes cross-dissolve 0 -> 1.
+                cf_t_ = (out_tex_ == wnk::render::kNoTexture) ? 1.0f : 0.0f;
+                WNK_LOGI(kCat, "hero backdrop decoded: %dx%d (first=%d) %s", in_w_, in_h_,
+                         out_tex_ == wnk::render::kNoTexture ? 1 : 0, url.c_str());
+            });
+        } else {
+            settled_ = true;
+        }
+    }
+
+    void set_blur_progress(float p) { p_ = std::isfinite(p) ? std::clamp(p, 0.0f, 1.0f) : 0.0f; }
+    bool is_settled() const { return settled_; }
+
+ protected:
+    void update(Ui &ui, float dt) override {
+        // 3-second decode timeout safeguard: if stuck loading with an existing poster, keep it and skip.
+        if (!settled_ && in_ticket_ != 0 && load_start_ms_ > 0.0 &&
+            (ui.now_ms() - load_start_ms_) >= home_tokens::kHeroDecodeTimeoutMs) {
+            WNK_LOGW(kCat, "hero backdrop decode timeout (>3s): %s", curr_url_.c_str());
+            if (auto *imgs = glass::images()) imgs->cancel(in_ticket_);
+            in_ticket_ = 0;
+            settled_ = true;
+            if (out_tex_ != wnk::render::kNoTexture && on_failed_) on_failed_(curr_url_);
         }
 
-        // Cross-fade the pre-blurred layer opacity from 0 to 1 with scroll progress p (no per-frame blur).
-        const float cf = waiting_decode_ ? 0.0f : smoothstep01(0.0f, 1.0f, crossfade_t_);
+        // Only advance cross-fade AFTER draw() has uploaded in_tex_ (never discard in_rgba_ before upload!)
+        if (!in_ready_ || in_dirty_ || in_tex_ == wnk::render::kNoTexture) return;
+        if (cf_t_ < 1.0f) {
+            cf_t_ = std::min(1.0f, cf_t_ + dt / home_tokens::kHeroBackdropCrossfadeSec);
+        }
+        if (cf_t_ >= 1.0f) {
+            if (renderer_ != nullptr) {
+                if (out_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_tex_);
+                if (out_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_blur_tex_);
+            }
+            out_tex_ = in_tex_;
+            out_w_ = in_w_;
+            out_h_ = in_h_;
+            out_blur_tex_ = in_blur_tex_;
+            out_blur_img_ = in_blur_.image();
+            in_tex_ = wnk::render::kNoTexture;
+            in_blur_tex_ = wnk::render::kNoTexture;
+            in_ready_ = false;
+        }
+    }
+
+    void draw_cover(wnk::render::Renderer &r, wnk::render::TextureId tex, int iw, int ih, const wnk::Rect &dst,
+                    float alpha) {
+        if (tex == wnk::render::kNoTexture || iw <= 0 || ih <= 0 || alpha <= 0.004f) return;
+        const float ia = static_cast<float>(iw) / static_cast<float>(ih);
+        const float fa = dst.w / std::max(1.0f, dst.h);
+        wnk::Rect uv{0, 0, 1, 1};
+        if (ia > fa) {
+            uv.w = fa / ia;
+            uv.x = (1.0f - uv.w) * 0.5f;
+        } else {
+            uv.h = ia / fa;
+            uv.y = (1.0f - uv.h) * 0.5f;
+        }
+        r.draw_image(tex, dst, home_tokens::kWhite.with_alpha(alpha), uv);
+    }
+
+    void draw(Ui &ui) override {
+        const wnk::Rect f = frame();
+        auto &r = ui.renderer();
+        if (curr_url_.empty()) {
+            r.fill_rect(f, ui.fade(theme::kBackground));
+            return;
+        }
+        if (in_dirty_ && in_rgba_) {
+            if (renderer_ != nullptr && in_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_tex_);
+            renderer_ = &r;
+            in_tex_ = r.create_texture(in_w_, in_h_, in_rgba_->pixels.data());
+            in_rgba_.reset();
+            in_dirty_ = false;
+            if (out_tex_ == wnk::render::kNoTexture) {
+                // First hero: promote immediately so it paints at opacity 1 with zero transition.
+                out_tex_ = in_tex_;
+                out_w_ = in_w_;
+                out_h_ = in_h_;
+                in_tex_ = wnk::render::kNoTexture;
+                in_ready_ = false;
+                cf_t_ = 1.0f;
+            }
+        }
+        const auto &ib = in_blur_.image();
+        if (ib && ib->width > 0 && ib->id != in_blur_id_) {
+            if (renderer_ != nullptr && in_blur_tex_ != wnk::render::kNoTexture) r.destroy_texture(in_blur_tex_);
+            renderer_ = &r;
+            in_blur_id_ = ib->id;
+            in_blur_tex_ = r.create_texture(ib->width, ib->height, ib->rgba.data());
+            if (out_blur_tex_ == wnk::render::kNoTexture) {
+                out_blur_tex_ = in_blur_tex_;
+                out_blur_img_ = ib;
+                in_blur_tex_ = wnk::render::kNoTexture;
+            }
+        }
+
+        const float cf = (in_ready_ && in_tex_ != wnk::render::kNoTexture) ? smoothstep01(0.0f, 1.0f, cf_t_) : 0.0f;
+        if (out_tex_ == wnk::render::kNoTexture) {
+            r.fill_rect(f, ui.fade(theme::kBackground));
+        } else {
+            draw_cover(r, out_tex_, out_w_, out_h_, f, ui.alpha());
+        }
+        if (in_ready_ && in_tex_ != wnk::render::kNoTexture) {
+            draw_cover(r, in_tex_, in_w_, in_h_, f, ui.alpha() * cf);
+        }
+
+        // Invariant check: at p = 0, at least one sharp layer must be visible once settled.
+        if (p_ <= 0.001f && settled_ && out_tex_ == wnk::render::kNoTexture && in_tex_ == wnk::render::kNoTexture &&
+            !invariant_warned_) {
+            invariant_warned_ = true;
+            WNK_LOGW(kCat, "hero invariant failed: p=0 with no sharp texture for %s", curr_url_.c_str());
+        }
+
         if (p_ > 0.005f) {
             const float os = home_tokens::kHeroBlurOverscan;
             const wnk::Rect bd{f.x - f.w * (os - 1.0f) * 0.5f, f.y - f.h * (os - 1.0f) * 0.5f, f.w * os, f.h * os};
-            if (prev_blur_tex_ != wnk::render::kNoTexture && cf < 0.995f) {
-                r.draw_image(prev_blur_tex_, bd, ui.fade(home_tokens::kWhite.with_alpha(p_ * (1.0f - cf))));
+            if (out_blur_tex_ != wnk::render::kNoTexture) {
+                r.draw_image(out_blur_tex_, bd, ui.fade(home_tokens::kWhite.with_alpha(p_ * (1.0f - cf))));
             }
-            if (blur_tex_ != wnk::render::kNoTexture && cf > 0.005f) {
-                r.draw_image(blur_tex_, bd, ui.fade(home_tokens::kWhite.with_alpha(p_ * cf)));
+            if (in_ready_ && in_blur_tex_ != wnk::render::kNoTexture) {
+                r.draw_image(in_blur_tex_, bd, ui.fade(home_tokens::kWhite.with_alpha(p_ * cf)));
             }
         }
 
-        // Subtle dark gradient scrim only behind bottom-left text & bottom edge (pure black, no coloured tint).
         const float scrim_k = 1.0f - p_ * 0.45f;
         const wnk::render::Color black = theme::Color::hex(0x000000FF);
         draw_ramp(ui, {f.x, f.y, f.w * 0.58f, f.h}, black, 0.58f * scrim_k, 0.0f, true);
         const float bh = f.h * 0.52f;
         draw_ramp(ui, {f.x, f.y + f.h - bh, f.w, bh}, black, 0.0f, 0.72f * scrim_k, false);
 
-        if (b && b->width > 0) {
-            glass::publish(ui, {b, f, 0.35f, 0.45f, 0.25f, false});
+        const auto &pub_img = (in_ready_ && cf > 0.5f && ib) ? ib : out_blur_img_;
+        if (pub_img && pub_img->width > 0) {
+            glass::publish(ui, {pub_img, f, 0.35f, 0.45f, 0.25f, false});
         }
     }
 
  private:
-    std::string url_;
-    ImageView *prev_img_ = nullptr;
-    ImageView *curr_img_ = nullptr;
-    glass::BlurSource blur_;
+    FailedFn on_failed_;
+    std::string curr_url_;
+    wnk::image::ImageTicket in_ticket_ = 0;
+    double load_start_ms_ = 0.0;
+    std::shared_ptr<const wnk::image::ImageRGBA> in_rgba_;
+    int out_w_ = 0, out_h_ = 0, in_w_ = 0, in_h_ = 0;
+    bool in_ready_ = false, in_dirty_ = false, settled_ = true, invariant_warned_ = false;
+    float cf_t_ = 1.0f;
+
+    glass::BlurSource in_blur_;
+    std::shared_ptr<const glass::Blurred> out_blur_img_;
+    uint64_t in_blur_id_ = 0;
+
     wnk::render::Renderer *renderer_ = nullptr;
-    wnk::render::TextureId blur_tex_ = wnk::render::kNoTexture;
-    wnk::render::TextureId prev_blur_tex_ = wnk::render::kNoTexture;
-    uint64_t blur_id_ = 0;
+    wnk::render::TextureId out_tex_ = wnk::render::kNoTexture;
+    wnk::render::TextureId in_tex_ = wnk::render::kNoTexture;
+    wnk::render::TextureId out_blur_tex_ = wnk::render::kNoTexture;
+    wnk::render::TextureId in_blur_tex_ = wnk::render::kNoTexture;
     float p_ = 0.0f;
-    bool waiting_decode_ = false;
-    float crossfade_t_ = 1.0f;
+    wnk::async::Lifetime life_;
 };
 
 // ====================================================================================================
-// HeroDots: bottom-center carousel pagination dots aligned on the hero buttons row
+// HeroDots: single-line pagination dots (10px, 45% inactive, elongated solid white active)
 // ====================================================================================================
 class HeroDots : public View {
  public:
@@ -259,28 +374,30 @@ class HeroDots : public View {
     void set(size_t count, size_t active) {
         count_ = std::min<size_t>(count, 7);
         active_ = count_ > 0 ? (active % count_) : 0;
+        invalidate();
     }
 
  protected:
     wnk::Size measure_content(Ui &, wnk::Size) override {
         if (count_ <= 1) return {0, 0};
-        return {static_cast<float>(count_ - 1) * 18.0f + 32.0f, 12.0f};
+        return {static_cast<float>(count_ - 1) * 22.0f + 36.0f, 14.0f};
     }
 
     void draw(Ui &ui) override {
         if (count_ <= 1) return;
         auto &r = ui.renderer();
         const wnk::Rect f = frame();
-        const float dot_h = 8.0f;
-        const float active_w = 28.0f;
-        const float gap = 10.0f;
+        const float dot_h = 10.0f;
+        const float active_w = 34.0f;
+        const float gap = 12.0f;
         const float total_w = active_w + static_cast<float>(count_ - 1) * dot_h + static_cast<float>(count_ - 1) * gap;
         float x = f.x + (f.w - total_w) * 0.5f;
         const float y = f.y + (f.h - dot_h) * 0.5f;
+        const wnk::render::Color inactive_col = theme::Color::hex(0xFFFFFF73);
         for (size_t i = 0; i < count_; ++i) {
             const bool act = (i == active_);
             const float w = act ? active_w : dot_h;
-            r.fill_rect({x, y, w, dot_h}, ui.fade(act ? home_tokens::kDotActive : home_tokens::kDotInactive), dot_h * 0.5f);
+            r.fill_rect({x, y, w, dot_h}, ui.fade(act ? home_tokens::kDotActive : inactive_col), dot_h * 0.5f);
             x += w + gap;
         }
     }
@@ -290,7 +407,191 @@ class HeroDots : public View {
 };
 
 // ====================================================================================================
-// HeaderBlurBand: two stacked blur layers directly below TopBar so scrolling rows blur underneath it
+// RowHeader: title (left) + centered HeroDots (first visible row only) + optional right button
+// ====================================================================================================
+class RowHeader : public View {
+ public:
+    explicit RowHeader(std::string title) {
+        set_width(Dim::fill());
+        title_ = &add<Label>(std::move(title));
+        title_->set_bold(true).set_font_size(theme::kHeadline).set_color(home_tokens::kWhite);
+    }
+
+    Label &title() { return *title_; }
+    void set_right(View *v) { right_ = v; }
+    void set_dots(HeroDots *dots) { dots_ = dots; }
+
+ protected:
+    wnk::Size measure_content(Ui &ui, wnk::Size available) override {
+        const wnk::Size ts = title_->measure(ui, available);
+        float h = ts.h;
+        if (right_ && right_->visible()) h = std::max(h, right_->measure(ui, available).h);
+        if (dots_ && dots_->visible()) h = std::max(h, dots_->measure(ui, available).h);
+        return {available.w, h};
+    }
+
+    void layout_content(Ui &ui, const wnk::Rect &c) override {
+        const wnk::Size ts = title_->measure(ui, {c.w, c.h});
+        title_->layout(ui, {c.x, c.y + (c.h - ts.h) * 0.5f, ts.w, ts.h});
+        if (right_ && right_->visible()) {
+            const wnk::Size rs = right_->measure(ui, {c.w, c.h});
+            right_->layout(ui, {c.x + c.w - rs.w, c.y + (c.h - rs.h) * 0.5f, rs.w, rs.h});
+        }
+        if (dots_ && dots_->visible()) {
+            const wnk::Size ds = dots_->measure(ui, {c.w, c.h});
+            dots_->layout(ui, {c.x + (c.w - ds.w) * 0.5f, c.y + (c.h - ds.h) * 0.5f, ds.w, ds.h});
+        }
+    }
+
+ private:
+    Label *title_ = nullptr;
+    View *right_ = nullptr;
+    HeroDots *dots_ = nullptr;
+};
+
+// ====================================================================================================
+// HomeRail: horizontal CollectionView with 1-tile-at-a-time pointer edge-zone stepping
+// ====================================================================================================
+class HomeRail : public CollectionView {
+ public:
+    HomeRail(wnk::Size cell, float spacing = 28.0f) : CollectionView(Axis::Horizontal, 1, cell, spacing) {}
+
+ protected:
+    void update(Ui &ui, float dt) override {
+        CollectionView::update(ui, dt);
+        if (count() <= 1 || !visible() || ui.top_dialog() != nullptr) {
+            hover_side_ = 0;
+            dwell_ms_ = 0.0;
+            return;
+        }
+        int new_side = 0;
+        if (ui.pointer_active()) {
+            const wnk::Rect sr = screen_rect();
+            const wnk::Point pt = ui.pointer_position();
+            if (pt.y >= sr.y && pt.y <= sr.y + sr.h && pt.x >= sr.x && pt.x <= sr.x + sr.w) {
+                const float edge_w = 1920.0f * home_tokens::kRowEdgeZoneRatio;
+                if (pt.x <= edge_w && step_idx_ > 0) new_side = -1;
+                else if (pt.x >= 1920.0f - edge_w && step_idx_ + 1 < count()) new_side = 1;
+            }
+        }
+        if (is_ancestor_of(ui.focused()) || ui.is_focused(this)) {
+            step_idx_ = focused_index();
+        }
+        if (new_side != hover_side_) {
+            hover_side_ = new_side;
+            dwell_ms_ = 0.0;
+            stepped_once_ = false;
+        } else if (hover_side_ != 0) {
+            if (std::fabs(scroll_position() - scroll_target()) > 6.0f) return;
+            dwell_ms_ += static_cast<double>(dt) * 1000.0;
+            const double wait = stepped_once_ ? home_tokens::kRowEdgeStepMs : home_tokens::kRowEdgeDwellMs;
+            if (dwell_ms_ >= wait) {
+                dwell_ms_ = 0.0;
+                stepped_once_ = true;
+                if (hover_side_ < 0 && step_idx_ > 0) --step_idx_;
+                else if (hover_side_ > 0 && step_idx_ + 1 < count()) ++step_idx_;
+                if (is_ancestor_of(ui.focused()) || ui.is_focused(this)) {
+                    focus_index(ui, step_idx_);
+                } else {
+                    scroll_to_index(step_idx_, true);
+                }
+            }
+        }
+    }
+
+    void draw_over(Ui &ui) override {
+        CollectionView::draw_over(ui);
+        if (hover_side_ == 0) return;
+        const wnk::Rect f = frame();
+        auto &r = ui.renderer();
+        const float btn = 52.0f;
+        const float x = (hover_side_ < 0) ? (f.x + 20.0f) : (f.x + f.w - 20.0f - btn);
+        const float y = f.y + (f.h - btn) * 0.5f - 24.0f;
+        r.fill_rect({x, y, btn, btn}, ui.fade(theme::Color::hex(0xD8DCE244)), btn * 0.5f);
+        r.stroke_rect({x, y, btn, btn}, ui.fade(theme::Color::hex(0xFFFFFF66)), 1.5f, btn * 0.5f);
+        const wnk::render::TextStyle ts{ui.theme().bold, 26.0f, ui.fade(home_tokens::kWhite)};
+        const char *glyph = (hover_side_ < 0) ? "<" : ">";
+        const float gw = r.measure_text(ts, glyph);
+        r.draw_text(ts, {x + (btn - gw) * 0.5f, y + (btn - r.line_height(ts)) * 0.5f + r.ascent(ts)}, glyph);
+    }
+
+ private:
+    int hover_side_ = 0;
+    double dwell_ms_ = 0.0;
+    bool stepped_once_ = false;
+    size_t step_idx_ = 0;
+};
+
+// ====================================================================================================
+// GoUpButton: manual "Go Up?" chevron + label at end of page content (no background, no timer)
+// ====================================================================================================
+class GoUpButton : public Button {
+ public:
+    explicit GoUpButton(ClickHandler on_click) : Button("", std::move(on_click)) {
+        set_focus_ring(false);
+        set_padding({});
+        set_align(Align::Center, Align::Start);
+        accessible_label = "Go Up?";
+    }
+
+    ~GoUpButton() override {
+        if (renderer_ != nullptr && chev_tex_ != wnk::render::kNoTexture) {
+            renderer_->destroy_texture(chev_tex_);
+        }
+    }
+
+ protected:
+    wnk::Size measure_content(Ui &ui, wnk::Size) override {
+        const wnk::render::TextStyle ts{ui.theme().bold, 26.0f, home_tokens::kWhite};
+        const float tw = ui.renderer().measure_text(ts, "Go Up?");
+        return {std::max(140.0f, tw + 24.0f), 92.0f};
+    }
+
+    void update(Ui &ui, float dt) override {
+        Button::update(ui, dt);
+        focus_t_.target = ui.is_focused(this) ? 1.0f : 0.0f;
+        focus_t_.step(dt);
+    }
+
+    void draw(Ui &ui) override {
+        auto &r = ui.renderer();
+        if (renderer_ != &r || chev_tex_ == wnk::render::kNoTexture) {
+            if (renderer_ != nullptr && chev_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(chev_tex_);
+            renderer_ = &r;
+            const auto rgba = make_up_chevron_rgba(64);
+            chev_tex_ = r.create_texture(64, 64, rgba.data());
+        }
+        const float t = std::clamp(focus_t_.value, 0.0f, 1.0f);
+        const float scale = 1.0f + 0.10f * t;
+        const float lift = -5.0f * t;
+        const float alpha = 0.45f + 0.55f * t;
+        const wnk::Rect f = frame();
+        const float cx = f.x + f.w * 0.5f;
+        const float cy = f.y + f.h * 0.34f + lift;
+        const float sz = 44.0f * scale;
+
+        if (t > 0.02f && chev_tex_ != wnk::render::kNoTexture) {
+            r.draw_image(chev_tex_, {cx - sz * 0.5f, cy - sz * 0.5f + 4.0f, sz, sz},
+                         ui.fade(theme::Color::hex(0x00000080).with_alpha(0.5f * t)));
+        }
+        if (chev_tex_ != wnk::render::kNoTexture) {
+            r.draw_image(chev_tex_, {cx - sz * 0.5f, cy - sz * 0.5f, sz, sz},
+                         ui.fade(home_tokens::kWhite.with_alpha(alpha)));
+        }
+        const wnk::render::TextStyle ts{ui.theme().bold, 26.0f * scale,
+                                        ui.fade(home_tokens::kWhite.with_alpha(alpha))};
+        const float tw = r.measure_text(ts, "Go Up?");
+        r.draw_text(ts, {cx - tw * 0.5f, f.y + 62.0f + lift + r.ascent(ts)}, "Go Up?");
+    }
+
+ private:
+    Smoothed focus_t_{0.0f, 0.0f, 13.0f, 0.0f};
+    wnk::render::Renderer *renderer_ = nullptr;
+    wnk::render::TextureId chev_tex_ = wnk::render::kNoTexture;
+};
+
+// ====================================================================================================
+// HeaderBlurBand & EdgeHintOverlay
 // ====================================================================================================
 class HeaderBlurBand : public View {
  public:
@@ -315,9 +616,6 @@ class HeaderBlurBand : public View {
     glass::Surface strong_;
 };
 
-// ====================================================================================================
-// EdgeHintOverlay: subtle optional chevron hint at left/right edge zone on pointer hover
-// ====================================================================================================
 class EdgeHintOverlay : public View {
  public:
     EdgeHintOverlay() {
@@ -363,12 +661,13 @@ class EdgeHintOverlay : public View {
 
 HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     name = "home";
+    WNK_LOGI(kCat, "build stamp: CSWeb TV %s (%s %s)", CSWEB_VERSION, __DATE__, __TIME__);
 
-    // Layer 1: Full-screen fixed hero backdrop (sharp + pre-blurred cross-fade)
-    backdrop_ = &add<HeroBackdropLayer>();
+    backdrop_ = &add<HeroBackdropLayer>([this](const std::string &) {
+        if (hero_pool_.size() > 1) advance_hero(1);
+    });
     backdrop_->set_visible(false);
 
-    // Layer 2: Scrollable rows container (first row peeks at bottom of 1080p screen)
     scroll_ = &add<ScrollView>();
     scroll_->margin = 180;
     auto &page = scroll_->add<Column>(0);
@@ -382,7 +681,7 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
 
     content_ = &page.add<Column>(28);
     content_->set_width(Dim::fill());
-    content_->set_padding({theme::kSafeX, 0, theme::kSafeX, 100});
+    content_->set_padding({theme::kSafeX, 0, theme::kSafeX, 80});
 
     state_ = &content_->add<Column>(24);
     state_->set_visible(false);
@@ -395,14 +694,8 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     state_button_->name = "home.state.action";
     state_button_->set_visible(false);
 
-    // Task 4: Clear history button right-aligned on the Continue Watching header row, frosted like ">"
-    resume_title_ = &content_->add<wnk::ui::Row>(20);
-    resume_title_->set_width(Dim::fill());
-    resume_title_->set_align(Align::Stretch, Align::Center);
-    resume_title_->add<Label>("Continue Watching").set_bold(true).set_font_size(theme::kHeadline).set_color(home_tokens::kWhite);
-    auto &resume_spacer = resume_title_->add<View>();
-    resume_spacer.set_width(Dim::fill());
-    auto &clear_resume = resume_title_->add<PillButton>("Clear history", "trash", PillButton::Style::Glass,
+    resume_header_ = &content_->add<RowHeader>("Continue Watching");
+    auto &clear_resume = resume_header_->add<PillButton>("Clear history", "trash", PillButton::Style::Glass,
                                                         [this](Ui &ui) {
         confirm_clear_watch_history(ui, s_, [this](Ui &u) {
             u.focus(backdrop_->visible() ? static_cast<View *>(hero_play_) : static_cast<View *>(top_->current_tab()));
@@ -411,8 +704,9 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     clear_resume.set_frosted(true);
     clear_resume.set_glow_enabled(false);
     clear_resume.name = "home.resume.clear";
+    resume_header_->set_right(&clear_resume);
 
-    resume_rail_ = &content_->add<CollectionView>(Axis::Horizontal, 1, kStillCell, 28);
+    resume_rail_ = &content_->add<HomeRail>(kStillCell, 28);
     resume_rail_->set_width(Dim::fill());
     resume_rail_->set_height(Dim::fixed(kStillCell.h + 40));
     resume_rail_->name = "home.resume";
@@ -429,10 +723,9 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
         s_.router->open_details(ui, r.show.provider, item, true);
     };
 
-    because_title_ = &content_->add<Label>("");
-    because_title_->set_bold(true).set_font_size(theme::kHeadline).set_color(home_tokens::kWhite);
-    because_title_->set_visible(false);
-    because_rail_ = &content_->add<CollectionView>(Axis::Horizontal, 1, kPosterCell, 28);
+    because_header_ = &content_->add<RowHeader>("");
+    because_header_->set_visible(false);
+    because_rail_ = &content_->add<HomeRail>(kPosterCell, 28);
     because_rail_->set_width(Dim::fill());
     because_rail_->set_height(Dim::fixed(kPosterCell.h + 40));
     because_rail_->set_visible(false);
@@ -444,7 +737,10 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     rows_box_ = &content_->add<Column>(26);
     rows_box_->set_visible(false);
 
-    // Layer 3: Fixed bottom-left hero info block + bottom-center pagination dots aligned with buttons
+    go_up_ = &content_->add<GoUpButton>([this](Ui &ui) { scroll_back_to_top(ui); });
+    go_up_->name = "home.go_up";
+    go_up_->set_visible(false);
+
     hero_ = &add<Column>(14);
     hero_->set_width(Dim::fixed(900 + theme::kSafeX)).set_height(Dim::fill());
     const float hero_btn_bottom = 1080.0f - home_tokens::kHeroTopSpacer + 40.0f;
@@ -477,25 +773,21 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     hero_next_->set_frosted(true);
     hero_next_->set_glow_enabled(false);
 
-    // Task 2: Vertical center aligned with the 68px Details & > buttons on the same horizontal row
-    hero_dots_ = &add<HeroDots>();
-    hero_dots_->set_align(Align::Center, Align::End);
-    hero_dots_->set_padding({0, 0, 0, hero_btn_bottom + (68.0f - 12.0f) * 0.5f});
+    hero_dots_owned_ = std::make_unique<HeroDots>();
+    hero_dots_ = hero_dots_owned_.get();
     hero_dots_->set_visible(false);
 
     edge_hint_ = &add<EdgeHintOverlay>();
 
-    // Layer 4: Double-blur band directly below TopBar
     header_blur_ = &add<HeaderBlurBand>();
     header_blur_->set_opacity(0.0f);
 
-    // Layer 5: Unmodified TopBar / NavBar floating above everything
     top_ = &add<TopBar>(*s_.router, app::Router::Tab::Home);
     top_->follow(scroll_);
     provider_button_ = &top_->right().add<PillButton>("Source", "chevron-down", PillButton::Style::Glass,
                                                      [this](Ui &ui) { open_provider_picker(ui); }, 60);
     provider_button_->name = "home.provider";
-    provider_button_->set_panel_frost(true);  // Task 1: exact NavBar glass::panel_style() recipe
+    provider_button_->set_panel_frost(true);
 
     library_sub_ = s_.library->changed.subscribe([this] { rebuild_resume(); });
     profile_sub_ = s_.profile_changed.subscribe([this] {
@@ -541,18 +833,106 @@ void HomeScreen::on_hide(Ui &ui) {
     Screen::on_hide(ui);
 }
 
-View *HomeScreen::first_row_rail() const {
-    if (resume_rail_->visible()) return resume_rail_;
-    if (because_rail_->visible()) return because_rail_;
-    for (const auto &r : rows_) {
-        if (r->rail && r->rail->visible()) return r->rail;
+void HomeScreen::sync_dots_header() {
+    if (!hero_dots_) return;
+    RowHeader *target = nullptr;
+    if (resume_header_ && resume_header_->visible()) target = resume_header_;
+    else if (because_header_ && because_header_->visible()) target = because_header_;
+    else if (rows_box_ && rows_box_->visible() && !rows_.empty()) target = rows_.front()->header;
+
+    if (hero_dots_->parent() == target) return;
+    if (hero_dots_->parent() != nullptr) {
+        if (auto *old_h = dynamic_cast<RowHeader *>(hero_dots_->parent())) old_h->set_dots(nullptr);
+        auto taken = hero_dots_->parent()->take_child(hero_dots_);
+        hero_dots_owned_.reset(static_cast<HeroDots *>(taken.release()));
     }
-    return nullptr;
+    if (target != nullptr && hero_dots_owned_) {
+        target->add_child(std::move(hero_dots_owned_));
+        target->set_dots(hero_dots_);
+    }
+}
+
+std::vector<HomeRail *> HomeScreen::visible_rails() const {
+    std::vector<HomeRail *> out;
+    if (resume_rail_ && resume_rail_->visible()) out.push_back(resume_rail_);
+    if (because_rail_ && because_rail_->visible()) out.push_back(because_rail_);
+    for (const auto &r : rows_) {
+        if (r->rail && r->rail->visible()) out.push_back(r->rail);
+    }
+    return out;
+}
+
+void HomeScreen::scroll_back_to_top(Ui &ui) {
+    scroll_->scroll_to(0.0f, true);
+    if (hero_->visible() && hero_play_) {
+        hero_play_->set_enabled(true);
+        hero_next_->set_enabled(true);
+        ui.focus(hero_play_);
+    } else if (top_) {
+        ui.focus(top_->current_tab());
+    }
+}
+
+bool HomeScreen::step_row(Ui &ui, int delta) {
+    const auto rails = visible_rails();
+    if (rails.empty()) return false;
+    View *f = ui.focused();
+    int cur = -1;
+    for (size_t i = 0; i < rails.size(); ++i) {
+        if (f != nullptr && (f == rails[i] || rails[i]->is_ancestor_of(f))) {
+            cur = static_cast<int>(i);
+            break;
+        }
+    }
+    if (delta > 0) {
+        if (cur < 0) {
+            ui.focus(rails[0]);
+            return true;
+        }
+        if (cur + 1 < static_cast<int>(rails.size())) {
+            ui.focus(rails[static_cast<size_t>(cur + 1)]);
+            return true;
+        }
+        if (go_up_ && go_up_->visible()) {
+            ui.focus(go_up_);
+            return true;
+        }
+        return false;
+    }
+    if (f == go_up_) {
+        ui.focus(rails.back());
+        return true;
+    }
+    if (cur == 0) {
+        scroll_back_to_top(ui);
+        return true;
+    }
+    if (cur > 0) {
+        ui.focus(rails[static_cast<size_t>(cur - 1)]);
+        return true;
+    }
+    return false;
+}
+
+bool HomeScreen::on_wheel(Ui &ui, float notches) {
+    if (ui.top_dialog() != nullptr) return false;
+    wheel_accum_ += notches;
+    if (std::fabs(wheel_accum_) < 0.5f) return true;
+    if (ui.now_ms() - last_wheel_step_ms_ < home_tokens::kWheelCooldownMs) {
+        wheel_accum_ = 0.0f;
+        return true;
+    }
+    const int delta = (wheel_accum_ < 0.0f) ? 1 : -1;
+    wheel_accum_ = 0.0f;
+    last_wheel_step_ms_ = ui.now_ms();
+    step_row(ui, delta);
+    return true;
 }
 
 bool HomeScreen::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
     if (e.phase == wnk::input::Phase::Release) return false;
     using wnk::input::Action;
+
     View *f = ui.focused();
     if (f == hero_play_ && e.action == Action::Left) {
         advance_hero(-1);
@@ -562,13 +942,20 @@ bool HomeScreen::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
         advance_hero(1);
         return true;
     }
-    if (e.action == Action::Up && hero_->visible() && f != nullptr) {
-        View *first = first_row_rail();
-        if (first != nullptr && (f == first || first->is_ancestor_of(f))) {
-            scroll_->scroll_to(0.0f, true);
-            hero_play_->set_enabled(true);
-            hero_next_->set_enabled(true);
-            ui.focus(hero_play_);
+
+    const auto rails = visible_rails();
+    if (!rails.empty() && f != nullptr) {
+        if (e.action == Action::Up && (f == rails.front() || rails.front()->is_ancestor_of(f)) && hero_->visible()) {
+            scroll_back_to_top(ui);
+            return true;
+        }
+        if (e.action == Action::Down && (f == rails.back() || rails.back()->is_ancestor_of(f)) &&
+            go_up_ && go_up_->visible()) {
+            ui.focus(go_up_);
+            return true;
+        }
+        if (e.action == Action::Up && f == go_up_) {
+            ui.focus(rails.back());
             return true;
         }
     }
@@ -579,8 +966,9 @@ void HomeScreen::update_because() {
     if (resume_.empty()) {
         because_key_.clear();
         because_items_.clear();
-        because_title_->set_visible(false);
+        because_header_->set_visible(false);
         because_rail_->set_visible(false);
+        sync_dots_header();
         return;
     }
     const library::Show show = resume_.front().show;
@@ -600,8 +988,8 @@ void HomeScreen::update_because() {
                             because_provider_ = show.provider;
                             const bool any = !because_items_.empty();
                             WNK_LOGI(kCat, "home: %zu recommendations after %s", because_items_.size(), show.name.c_str());
-                            because_title_->set_text("Because you watched " + show.name);
-                            because_title_->set_visible(any && !loading_);
+                            because_header_->title().set_text("Because you watched " + show.name);
+                            because_header_->set_visible(any && !loading_);
                             because_rail_->set_visible(any && !loading_);
                             because_rail_->set_items(because_items_.size(), [this](Ui &, size_t i) {
                                 const auto &it = because_items_[i];
@@ -610,6 +998,7 @@ void HomeScreen::update_because() {
                                 card->image_aspect = 1.5f;
                                 return card;
                             });
+                            sync_dots_header();
                             update_because();
                         }));
 }
@@ -617,7 +1006,7 @@ void HomeScreen::update_because() {
 void HomeScreen::rebuild_resume() {
     resume_ = s_.library->get().resume_list();
     update_because();
-    resume_title_->set_visible(!resume_.empty() && !loading_);
+    resume_header_->set_visible(!resume_.empty() && !loading_);
     resume_rail_->set_visible(!resume_.empty() && !loading_);
     resume_rail_->set_items(resume_.size(), [this](Ui &, size_t i) {
         const auto &r = resume_[i];
@@ -625,6 +1014,7 @@ void HomeScreen::rebuild_resume() {
         card->image_aspect = 9.0f / 16.0f;
         return card;
     });
+    sync_dots_header();
 }
 
 void HomeScreen::cancel_requests() {
@@ -669,15 +1059,18 @@ void HomeScreen::show_skeleton(bool shown) {
         state_->set_visible(false);
         set_banner(false);
         rows_box_->set_visible(false);
-        resume_title_->set_visible(false);
+        resume_header_->set_visible(false);
         resume_rail_->set_visible(false);
-        because_title_->set_visible(false);
+        because_header_->set_visible(false);
         because_rail_->set_visible(false);
+        go_up_->set_visible(false);
     } else {
-        resume_title_->set_visible(!resume_.empty());
+        resume_header_->set_visible(!resume_.empty());
         resume_rail_->set_visible(!resume_.empty());
-        because_title_->set_visible(!because_items_.empty() && !resume_.empty());
+        because_header_->set_visible(!because_items_.empty() && !resume_.empty());
         because_rail_->set_visible(!because_items_.empty() && !resume_.empty());
+        go_up_->set_visible(!visible_rails().empty());
+        sync_dots_header();
     }
 }
 
@@ -700,7 +1093,9 @@ void HomeScreen::maybe_finish_loading() {
     show_skeleton(false);
     set_state_text("", StateAction::None);
     rows_box_->set_visible(true);
+    go_up_->set_visible(!visible_rails().empty());
     set_banner(hero_ready_);
+    sync_dots_header();
     if (!hero_ready_) ready_ = true;
 }
 
@@ -739,6 +1134,11 @@ void HomeScreen::refresh(Ui &ui) {
 void HomeScreen::load(Ui &ui, const std::string &provider) {
     cancel_requests();
     rows_.clear();
+    if (hero_dots_ && hero_dots_->parent() != nullptr && rows_box_->is_ancestor_of(hero_dots_->parent())) {
+        if (auto *old_h = dynamic_cast<RowHeader *>(hero_dots_->parent())) old_h->set_dots(nullptr);
+        auto taken = hero_dots_->parent()->take_child(hero_dots_);
+        hero_dots_owned_.reset(static_cast<HeroDots *>(taken.release()));
+    }
     rows_box_->clear_children();
     hero_pool_.clear();
     hero_details_cache_.clear();
@@ -749,7 +1149,7 @@ void HomeScreen::load(Ui &ui, const std::string &provider) {
     hero_ready_ = false;
     ready_ = false;
     set_banner(false);
-    backdrop_->set_url({});
+    backdrop_->set_url({}, ui.now_ms());
     provider_ = provider;
     provider_button_->set_text(provider.empty() ? "Source: none" : provider);
     if (provider.empty()) {
@@ -790,17 +1190,15 @@ void HomeScreen::update(Ui &ui, float dt) {
         WNK_LOGI(kCat, "timing: hero image decoded");
     }
 
-    // Compute normalized scroll-to-blur progress p once per frame
     const float sy = scroll_ ? scroll_->scroll_offset().y : 0.0f;
     const float raw_p = std::clamp(sy / home_tokens::kScrollBlurDistance, 0.0f, 1.0f);
     scroll_p_ = smoothstep01(0.0f, 1.0f, raw_p);
 
-    // Info-block cross-fade (360ms with subtle 6px vertical drift)
     float info_alpha = 1.0f;
     float info_drift_y = 0.0f;
     if (info_fading_) {
         info_fade_t_ += dt / home_tokens::kHeroInfoCrossfadeSec;
-        if (info_fade_t_ >= 0.5f && !info_swapped_) {
+        if (info_fade_t_ >= 0.45f && !info_swapped_) {
             info_swapped_ = true;
             apply_hero_details(pending_hero_details_);
         }
@@ -808,12 +1206,12 @@ void HomeScreen::update(Ui &ui, float dt) {
             info_fade_t_ = 1.0f;
             info_fading_ = false;
         }
-        if (info_fade_t_ < 0.5f) {
-            const float k = info_fade_t_ / 0.5f;
+        if (info_fade_t_ < 0.45f) {
+            const float k = info_fade_t_ / 0.45f;
             info_alpha = 1.0f - k;
             info_drift_y = -6.0f * k;
         } else {
-            const float k = (info_fade_t_ - 0.5f) / 0.5f;
+            const float k = (info_fade_t_ - 0.45f) / 0.55f;
             info_alpha = k;
             info_drift_y = 6.0f * (1.0f - k);
         }
@@ -821,17 +1219,16 @@ void HomeScreen::update(Ui &ui, float dt) {
 
     if (backdrop_->visible()) {
         backdrop_->set_blur_progress(scroll_p_);
-        const float hero_fade = (1.0f - smoothstep01(0.0f, home_tokens::kHeroFadeEndP, scroll_p_)) * info_alpha;
-        hero_->set_opacity(hero_fade);
+        const float scroll_fade = 1.0f - smoothstep01(0.0f, home_tokens::kHeroFadeEndP, scroll_p_);
+        hero_->set_opacity(scroll_fade * info_alpha);
         hero_->set_translation({0.0f, -scroll_p_ * home_tokens::kHeroDetailsShiftY + info_drift_y});
-        hero_dots_->set_opacity(1.0f - smoothstep01(0.0f, home_tokens::kHeroFadeEndP, scroll_p_));
+        hero_dots_->set_opacity(scroll_fade);
         const bool interactive = scroll_p_ < 0.45f;
         hero_play_->set_enabled(interactive);
         hero_next_->set_enabled(interactive);
     }
     header_blur_->set_opacity(scroll_p_);
 
-    // Task 3: Single 5-minute auto-advance timer paused when scrolled, backgrounded, or dialog open
     const bool hero_active = hero_ready_ && hero_pool_.size() > 1 && scroll_p_ <= 0.01f &&
                              s_.router->nav().top() == this && ui.top_dialog() == nullptr && shown_;
     if (hero_active) {
@@ -841,11 +1238,10 @@ void HomeScreen::update(Ui &ui, float dt) {
         }
     }
 
-    // Task 6: Pointer edge-zone navigation (left/right 9%, dwell 350ms, lock 1000ms, never blocks TopBar/rows)
     int new_side = 0;
     if (hero_active && ui.pointer_active()) {
         const wnk::Point pt = ui.pointer_position();
-        const float edge_w = 1920.0f * home_tokens::kEdgeZoneRatio;
+        const float edge_w = 1920.0f * home_tokens::kRowEdgeZoneRatio;
         if (pt.y > 140.0f && pt.y < home_tokens::kHeroTopSpacer - 24.0f) {
             if (pt.x <= edge_w) new_side = -1;
             else if (pt.x >= 1920.0f - edge_w) new_side = 1;
@@ -854,15 +1250,12 @@ void HomeScreen::update(Ui &ui, float dt) {
     if (new_side != edge_side_) {
         edge_side_ = new_side;
         edge_dwell_ms_ = 0.0;
-        edge_needs_rearm_ = false;
     } else if (edge_side_ != 0 && ui.now_ms() >= edge_lock_until_ms_) {
-        if (!edge_needs_rearm_) {
-            edge_dwell_ms_ += static_cast<double>(dt) * 1000.0;
-            if (edge_dwell_ms_ >= home_tokens::kEdgeDwellMs) {
-                advance_hero(edge_side_);
-                edge_lock_until_ms_ = ui.now_ms() + home_tokens::kEdgeLockMs;
-                edge_dwell_ms_ = 0.0;
-            }
+        edge_dwell_ms_ += static_cast<double>(dt) * 1000.0;
+        if (edge_dwell_ms_ >= home_tokens::kEdgeDwellMs) {
+            advance_hero(edge_side_);
+            edge_lock_until_ms_ = ui.now_ms() + home_tokens::kEdgeLockMs;
+            edge_dwell_ms_ = 0.0;
         }
     }
     if (edge_hint_) edge_hint_->set_side(edge_side_);
@@ -873,10 +1266,9 @@ HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
     auto row = std::make_unique<Row>();
     row->name = name;
     row->horizontal = horizontal;
-    row->title = &rows_box_->add<Label>(name.empty() ? provider_ : name);
-    row->title->set_bold(true).set_font_size(theme::kHeadline).set_color(home_tokens::kWhite);
+    row->header = &rows_box_->add<RowHeader>(name.empty() ? provider_ : name);
     const wnk::Size cell = horizontal ? kStillCell : kPosterCell;
-    row->rail = &rows_box_->add<CollectionView>(Axis::Horizontal, 1, cell, 28);
+    row->rail = &rows_box_->add<HomeRail>(cell, 28);
     row->rail->set_width(Dim::fill());
     row->rail->set_height(Dim::fixed(cell.h + 40));
     Row *raw = row.get();
@@ -884,6 +1276,7 @@ HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
         if (i < raw->items.size()) s_.router->open_details(ui, provider_, raw->items[i]);
     };
     rows_.push_back(std::move(row));
+    sync_dots_header();
     return *rows_.back();
 }
 
@@ -985,7 +1378,6 @@ void HomeScreen::prefetch_neighbors() {
     const size_t prev_idx = (hero_index_ + n - 1) % n;
     const size_t next_idx = (hero_index_ + 1) % n;
 
-    // Keep at most 3 hero entries (prev, current, next) in cache; release others
     std::set<std::string> keep = {hero_pool_[hero_index_].url, hero_pool_[prev_idx].url, hero_pool_[next_idx].url};
     for (auto it = hero_details_cache_.begin(); it != hero_details_cache_.end();) {
         if (!keep.count(it->first)) it = hero_details_cache_.erase(it);
@@ -1073,6 +1465,7 @@ void HomeScreen::set_banner(bool shown) {
     hero_->set_visible(shown);
     hero_dots_->set_visible(shown && hero_pool_.size() > 1);
     hero_spacer_->set_height(Dim::fixed(shown ? home_tokens::kHeroTopSpacer : kTopClear));
+    sync_dots_header();
 }
 
 void HomeScreen::apply_hero_details(const runtime::Details &d) {
@@ -1095,7 +1488,8 @@ void HomeScreen::apply_hero_details(const runtime::Details &d) {
 
 void HomeScreen::show_hero(const runtime::Details &d, bool animate_crossfade) {
     if (!loading_) set_banner(true);
-    backdrop_->set_url(!d.background_url.empty() ? d.background_url : d.poster_url);
+    const double now = ui() ? ui()->now_ms() : 0.0;
+    backdrop_->set_url(!d.background_url.empty() ? d.background_url : d.poster_url, now);
     if (animate_crossfade) {
         pending_hero_details_ = d;
         info_fading_ = true;

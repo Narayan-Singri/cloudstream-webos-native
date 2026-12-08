@@ -20,21 +20,26 @@ inline constexpr float kTileFocusBorderW = 2.5f;
 // ---- Hero & scroll-driven transition (p: 0 -> 1) ----------------------------------------------------
 inline constexpr float kHeroTopSpacer = 780.0f;       // where the first row peeks into the bottom of 1080p
 inline constexpr float kScrollBlurDistance = 440.0f;  // scroll Y (px) at which p reaches 1.0 (fully frosted)
-inline constexpr float kHeroFadeEndP = 0.72f;         // p at which hero details have faded out completely
+inline constexpr float kHeroFadeEndP = 0.35f;         // p at which hero details & dots have faded out
 inline constexpr float kHeroDetailsShiftY = 72.0f;    // upward shift of hero details as p goes 0 -> 1
 
 // ---- Pre-blurred hero background & crossfade --------------------------------------------------------
 inline constexpr int kHeroBlurMaxWidth = 240;         // low-res copy width for fast, smooth Gaussian blur
 inline constexpr int kHeroBlurRadius = 7;             // box-blur radius (3 passes)
 inline constexpr float kHeroBlurOverscan = 1.04f;     // slight scale-up to hide blurred edge clamping
-inline constexpr double HERO_AUTO_ADVANCE_MS = 300000.0;  // 5 minutes auto-advance interval
-inline constexpr float kHeroBackdropCrossfadeSec = 0.90f; // 800-1000ms Apple TV backdrop cross-dissolve
-inline constexpr float kHeroInfoCrossfadeSec = 0.36f;     // ~350ms info block cross-fade
+inline constexpr bool HERO_DEBUG_FAST = false;        // set true for 8s auto-advance testing, false for 5 min
+inline constexpr double HERO_AUTO_ADVANCE_MS = HERO_DEBUG_FAST ? 8000.0 : 300000.0;
+inline constexpr float kHeroBackdropCrossfadeSec = 0.90f; // 900ms Apple TV backdrop cross-dissolve
+inline constexpr double kHeroDecodeTimeoutMs = 3000.0;    // 3s safeguard fallback if image decode stalls
+inline constexpr float kHeroInfoCrossfadeSec = 0.65f;     // info block out (400ms) + in (500ms, overlap)
 
-// ---- Pointer edge navigation ------------------------------------------------------------------------
-inline constexpr float kEdgeZoneRatio = 0.09f;        // 9% left/right edge zone width
-inline constexpr double kEdgeDwellMs = 350.0;         // pointer dwell time before triggering
-inline constexpr double kEdgeLockMs = 1000.0;         // cooldown lock after a trigger
+// ---- Wheel & pointer edge navigation ----------------------------------------------------------------
+inline constexpr double kWheelCooldownMs = 260.0;     // one wheel notch = one row step cooldown
+inline constexpr float kRowEdgeZoneRatio = 0.09f;     // 9% left/right edge zone on horizontal tile rows
+inline constexpr double kRowEdgeDwellMs = 250.0;      // dwell before first tile step
+inline constexpr double kRowEdgeStepMs = 450.0;       // repeat interval per single-tile step
+inline constexpr double kEdgeDwellMs = 350.0;         // hero edge dwell
+inline constexpr double kEdgeLockMs = 1000.0;         // hero edge lock
 
 // ---- Double-blur band under NavBar ------------------------------------------------------------------
 inline constexpr float kHeaderBlurBandH = 168.0f;
