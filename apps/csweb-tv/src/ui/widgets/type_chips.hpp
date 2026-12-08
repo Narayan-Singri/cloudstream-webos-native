@@ -21,6 +21,7 @@ class TypeChips : public wnk::ui::Grid {
  public:
     using Handler = std::function<void(wnk::ui::Ui &, const std::set<std::string> &)>;
     TypeChips(int columns, Handler on_change);  // columns 0: a wrapping row
+    TypeChips &set_outline_style(bool on);
     // Rebuilds the chips for these providers with `selected` checked.
     void set(const std::vector<runtime::Provider> &providers, const std::set<std::string> &selected);
     const std::set<std::string> &selected() const { return selected_; }
@@ -37,6 +38,7 @@ class TypeChips : public wnk::ui::Grid {
     Handler on_change_;
     std::set<std::string> selected_;
     bool flow_ = false;
+    bool outline_style_ = false;
 };
 
 }  // namespace csweb::ui

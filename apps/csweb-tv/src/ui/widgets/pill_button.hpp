@@ -27,11 +27,13 @@ class PillButton : public wnk::ui::Button {
     PillButton &set_icon(std::string icon);
     PillButton &set_frosted(bool on);
     PillButton &set_panel_frost(bool on);  // exact NavBar glass::panel_style() recipe
+    PillButton &set_outline_style(bool on, bool strong = false);  // scoped popup outline style
     PillButton &set_glow_enabled(bool on);
     PillButton &set_suffix(std::string suffix);  // drawn after the text, never cut
     bool selected() const { return selected_; }
 
  protected:
+    bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
     wnk::Size measure_content(wnk::ui::Ui &ui, wnk::Size available) override;
     void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
     void update(wnk::ui::Ui &ui, float dt) override;
@@ -48,6 +50,11 @@ class PillButton : public wnk::ui::Button {
     bool shown_dark_ = false;
     bool frosted_ = false;
     bool panel_frost_ = false;
+    bool outline_style_ = false;
+    bool outline_strong_ = false;
+    double press_until_ms_ = 0;
+    wnk::ui::Smoothed outline_scale_{1.0f, 1.0f, 15.0f, 0.0f};
+    wnk::ui::Smoothed outline_focus_t_{0.0f, 0.0f, 15.0f, 0.0f};
     bool glow_enabled_ = true;
     glow::Effect glow_;
     glass::Surface surface_;

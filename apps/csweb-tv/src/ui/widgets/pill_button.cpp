@@ -38,6 +38,20 @@ PillButton &PillButton::set_panel_frost(bool on) {
     return *this;
 }
 
+PillButton &PillButton::set_outline_style(bool on, bool strong) {
+    outline_style_ = on;
+    outline_strong_ = strong;
+    if (on) glow_enabled_ = false;
+    return *this;
+}
+
+bool PillButton::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
+    if (outline_style_ && e.action == wnk::input::Action::Confirm && e.phase == wnk::input::Phase::Press) {
+        press_until_ms_ = ui.now_ms() + 130.0;
+    }
+    return Button::on_action(ui, e);
+}
+
 PillButton &PillButton::set_glow_enabled(bool on) {
     glow_enabled_ = on;
     if (!on) set_translation({});
@@ -99,6 +113,13 @@ void PillButton::update(Ui &ui, float dt) {
     Button::update(ui, dt);
     const bool focused = ui.is_focused(this);
     if (glow_enabled_) glow_.update(*this, dt, focused);
+    if (outline_style_) {
+        const bool pressed = ui.now_ms() < press_until_ms_;
+        outline_focus_t_.target = focused ? 1.0f : 0.0f;
+        outline_focus_t_.step(dt);
+        outline_scale_.target = pressed ? 0.97f : (focused ? 1.04f : 1.0f);
+        outline_scale_.step(dt);
+    }
     const bool dark = focused || style_ == Style::Primary || (selected_ && style_ == Style::Glass);
     if (icon_light_ && dark != shown_dark_) {
         shown_dark_ = dark;
@@ -109,8 +130,47 @@ void PillButton::update(Ui &ui, float dt) {
 
 void PillButton::draw(Ui &ui) {
     auto &r = ui.renderer();
-    const wnk::Rect f = frame();
     const bool focused = ui.is_focused(this);
+    if (outline_style_) {
+        const float s = outline_scale_.value;
+        const wnk::Rect base = frame();
+        const float nw = base.w * s, nh = base.h * s;
+        const wnk::Rect f{base.x + (base.w - nw) * 0.5f, base.y + (base.h - nh) * 0.5f, nw, nh};
+        const float radius = f.h * 0.5f;
+        const float ft = outline_focus_t_.value;
+        const float sh_a = (outline_strong_ ? 0.28f : 0.18f) + 0.12f * ft;
+        r.fill_rect({f.x - 2, f.y + 3, f.w + 4, f.h + 4}, ui.fade(theme::Color::hex(0x000000FF).with_alpha(sh_a * 0.65f)),
+                    radius + 2);
+        r.fill_rect({f.x - 5, f.y + 6, f.w + 10, f.h + 10}, ui.fade(theme::Color::hex(0x000000FF).with_alpha(sh_a * 0.38f)),
+                    radius + 5);
+        if (focused || selected_) {
+            r.fill_rect(f, ui.fade(theme::Color::hex(0xFFFFFFFF)), radius);
+        } else {
+            const float ow = outline_strong_ ? 2.5f : 1.5f;
+            const auto oc = outline_strong_ ? theme::Color::hex(0xFFFFFFFF) : theme::Color::hex(0xFFFFFFD9);
+            r.stroke_rect(f, ui.fade(oc), ow, radius);
+        }
+        if (text().empty()) return;
+        const bool dark = focused || selected_;
+        const wnk::render::TextStyle ts{ui.theme().bold, text_size(),
+                                        ui.fade(dark ? theme::Color::hex(0x000000FF) : theme::Color::hex(0xFFFFFFFF))};
+        const float icon = icon_.empty() ? 0 : height_ * 0.42f + 12;
+        const float lh = r.line_height(ts);
+        const float pad = height_ * 0.47f;
+        const float suffix_w = suffix_.empty() ? 0 : r.measure_text(ts, suffix_);
+        const float room = f.w - pad * 2 - icon - suffix_w;
+        std::string shown = text();
+        if (r.measure_text(ts, shown) > room + 0.5f) {
+            const auto lines = Label::wrap(r, ts, shown, std::max(room, 0.0f), 1);
+            shown = lines.empty() ? std::string() : lines.front();
+        }
+        const float baseline = f.y + (f.h - lh) * 0.5f + r.ascent(ts);
+        const float x = f.x + pad + icon;
+        const float advance = r.draw_text(ts, {x, baseline}, shown);
+        if (!suffix_.empty()) r.draw_text(ts, {x + advance, baseline}, suffix_);
+        return;
+    }
+    const wnk::Rect f = frame();
     const float radius = f.h * 0.5f;
     if (glow_enabled_) glow_.draw_under(ui, f, radius);
     if (style_ == Style::Primary) {

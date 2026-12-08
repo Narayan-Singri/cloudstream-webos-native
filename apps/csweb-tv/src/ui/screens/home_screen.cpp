@@ -1516,6 +1516,7 @@ void HomeScreen::open_provider_picker(Ui &ui) {
         settings::put_set(*s_.settings, settings::kHomeTypes, types);
         (*fill)(types);
     });
+    chips.set_outline_style(true);
     chips.set_width(Dim::fixed(kContent));
 
     auto &heading = dlg->body().add<Label>("Sources", TextRole::Small);
@@ -1538,6 +1539,8 @@ void HomeScreen::open_provider_picker(Ui &ui) {
         *current = nullptr;
         auto tile = [&](const std::string &text, const std::string &icon, const std::string &value, bool chosen) {
             auto &b = grid->add<PillButton>(text, chosen ? "check" : icon, PillButton::Style::Glass, choose(value), kTileHeight);
+            b.set_outline_style(true);
+            b.set_selected(chosen);
             b.set_width(Dim::fixed(kTileWidth));
             if (chosen) *current = &b;
             return &b;
@@ -1552,7 +1555,7 @@ void HomeScreen::open_provider_picker(Ui &ui) {
     const auto types = settings::get_set(*s_.settings, settings::kHomeTypes, settings::default_chip_types());
     chips.set(valid, types);
     (*fill)(types);
-    dlg->add_button("Close");
+    dlg->add_outline_button("Close");
     ui.show_dialog(std::move(dialog));
     if (*current != nullptr) ui.focus(*current);
 }

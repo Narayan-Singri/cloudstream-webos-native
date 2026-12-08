@@ -19,6 +19,14 @@ TypeChips::TypeChips(int columns, Handler on_change)
     set_focus_scope();
 }
 
+TypeChips &TypeChips::set_outline_style(bool on) {
+    outline_style_ = on;
+    for (auto &child : children()) {
+        static_cast<PillButton *>(child.get())->set_outline_style(on);
+    }
+    return *this;
+}
+
 float TypeChips::flow(Ui &ui, float width, const wnk::Point *origin) {
     float x = 0, y = 0, line_h = 0;
     for (const auto &c : children()) {
@@ -62,6 +70,7 @@ void TypeChips::set(const std::vector<runtime::Provider> &providers, const std::
                 return;
             }
         }, 52);
+        b.set_outline_style(outline_style_);
         b.name = "chip." + label;
     }
     refresh();

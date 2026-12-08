@@ -7,6 +7,7 @@
 
 #include "ui/widgets/glass.hpp"
 #include "ui/widgets/glow_controls.hpp"
+#include "ui/widgets/pill_button.hpp"
 
 #include "wnk/ui/navigation.hpp"
 
@@ -26,6 +27,7 @@ class GlassDialog : public wnk::ui::Dialog {
     void set_panel_width(float width);
     void set_player_style(bool on) { player_style_ = on; }
     GlowButton &add_button(std::string text, wnk::ui::ClickHandler on_click = {});
+    PillButton &add_outline_button(std::string text, wnk::ui::ClickHandler on_click = {}, bool strong = false);
 
  protected:
     void draw(wnk::ui::Ui &ui) override;

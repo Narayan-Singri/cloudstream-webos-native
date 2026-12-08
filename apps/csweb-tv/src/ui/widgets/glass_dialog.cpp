@@ -26,6 +26,30 @@ GlowButton &GlassDialog::add_button(std::string text, wnk::ui::ClickHandler on_c
     return add<GlowButton>(std::move(text), std::move(on_click));
 }
 
+PillButton &GlassDialog::add_outline_button(std::string text, wnk::ui::ClickHandler on_click, bool strong) {
+    auto make = [this, &text, &on_click, strong](wnk::ui::Row &row) -> PillButton & {
+        auto &b = row.add<PillButton>(std::move(text), "", PillButton::Style::Glass,
+                                     [this, on_click](wnk::ui::Ui &ui) {
+                                         dismiss(ui);
+                                         if (on_click) on_click(ui);
+                                     },
+                                     56);
+        b.set_outline_style(true, strong);
+        return b;
+    };
+    if (!children().empty()) {
+        auto *panel = children().front().get();
+        if (!panel->children().empty()) {
+            if (auto *row = dynamic_cast<wnk::ui::Row *>(panel->children().back().get())) {
+                return make(*row);
+            }
+        }
+    }
+    auto &b = add<PillButton>(std::move(text), "", PillButton::Style::Glass, std::move(on_click), 56);
+    b.set_outline_style(true, strong);
+    return b;
+}
+
 void GlassDialog::draw(wnk::ui::Ui &ui) {
     // As wnk::ui::Dialog::draw: the scrim and the panel fade in together. The kit's Dialog animates its
     // panel (its first child) by opacity and translation; the glass follows both.

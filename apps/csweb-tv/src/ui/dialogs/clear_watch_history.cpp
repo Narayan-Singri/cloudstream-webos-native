@@ -16,15 +16,16 @@ using namespace wnk::ui;
 void confirm_clear_watch_history(Ui &ui, app::Services &s, std::function<void(Ui &)> cleared) {
     // R.string.clear_history / delete_message("Continue Watching") / cancel / delete.
     auto d = std::make_unique<GlassDialog>("Clear history", "This will permanently delete Continue Watching\nAre you sure?");
-    d->add_button("Cancel");
+    PillButton &cancel = d->add_outline_button("Cancel", {}, false);
     app::Services *services = &s;
-    d->add_button("Delete", [services, cleared](Ui &u) {
+    d->add_outline_button("Delete", [services, cleared](Ui &u) {
         services->library->update([](library::Library &lib) { lib.clear_resume(); });
         WNK_LOGI("csweb", "library: continue watching cleared");
         u.toast("Watch history cleared.");
         if (cleared) cleared(u);
-    }).name = "watch_history.delete";
+    }, true).name = "watch_history.delete";
     ui.show_dialog(std::move(d));
+    ui.focus(&cancel);
 }
 
 }  // namespace csweb::ui
