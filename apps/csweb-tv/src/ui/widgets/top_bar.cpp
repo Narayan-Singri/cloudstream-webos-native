@@ -5,6 +5,7 @@
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glow.hpp"
 #include "ui/widgets/pill_button.hpp"
+#include "ui/widgets/profile_avatar.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -26,9 +27,13 @@ class ProfileButton : public View {
         glow_.set_shadow_alpha(0.85f);
     }
 
-    void set_profile(const std::string &profile_name, const std::string &initials, wnk::render::Color colour) {
+    void set_profile(const std::string &profile_name, const std::string &initials, profiles::AvatarType avatar_type,
+                     int art_id, int initials_color, wnk::render::Color colour) {
         profile_name_ = profile_name;
         initials_ = initials;
+        avatar_type_ = avatar_type;
+        art_id_ = art_id;
+        initials_color_ = initials_color;
         colour_ = colour;
         glow_.set_palette(glow::tinted_palette(colour));
         accessible_label = profile_name_.empty() ? "Profiles" : profile_name_;
@@ -63,12 +68,7 @@ class ProfileButton : public View {
         glow_.draw_under(ui, f, rad);
 
         const wnk::Rect disc = glow_.expanded(f);
-        r.fill_rect(disc, ui.fade(colour_), disc.h * 0.5f);
-
-        const wnk::render::TextStyle ts{ui.theme().bold, 28, ui.fade(theme::kText)};
-        const float tw = r.measure_text(ts, initials_);
-        r.draw_text(ts, {disc.x + (disc.w - tw) * 0.5f, disc.y + (disc.h - r.line_height(ts)) * 0.5f + r.ascent(ts)},
-                    initials_);
+        draw_avatar_disc(ui, disc, avatar_type_, art_id_, initials_color_, initials_, 28.0f);
         glow_.draw_over(ui, f, rad);
 
         const float t = glow_.progress();
@@ -103,6 +103,9 @@ class ProfileButton : public View {
     ClickHandler on_click_;
     std::string profile_name_;
     std::string initials_;
+    profiles::AvatarType avatar_type_ = profiles::AvatarType::Initials;
+    int art_id_ = 1;
+    int initials_color_ = 0;
     std::string clock_text_;
     double last_clock_ms_ = -1e9;
     wnk::render::Color colour_ = theme::kPlaceholder;
@@ -175,7 +178,8 @@ void TopBar::draw(Ui &ui) {
 void TopBar::show_profile() {
     const auto &s = router_.services();
     const profiles::Profile &p = s.profiles.current();
-    profile_->set_profile(p.name, profiles::initials(p.name), theme::avatar_colour(p.image_index));
+    profile_->set_profile(p.name, profiles::initials(p.name), p.avatar_type, p.art_id, p.initials_color,
+                          theme::avatar_colour(p.initials_color));
 }
 
 }  // namespace csweb::ui

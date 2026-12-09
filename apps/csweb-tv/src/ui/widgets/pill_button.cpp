@@ -24,6 +24,12 @@ PillButton::PillButton(std::string text, std::string icon, Style style, ClickHan
 
 PillButton &PillButton::set_selected(bool on) {
     selected_ = on;
+    const bool dark = style_ == Style::Primary || (selected_ && style_ == Style::Glass);
+    if (icon_light_ && dark != shown_dark_) {
+        shown_dark_ = dark;
+        icon_light_->set_visible(!dark);
+        icon_dark_->set_visible(dark);
+    }
     return *this;
 }
 

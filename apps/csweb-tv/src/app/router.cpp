@@ -12,6 +12,8 @@
 #include "ui/screens/search_screen.hpp"
 #include "ui/screens/settings_screen.hpp"
 
+#include "wnk/log.hpp"
+
 namespace csweb::app {
 
 Router::Router(Services &services, wnk::ui::Navigator &nav) : s_(services), nav_(nav) {}
@@ -59,6 +61,7 @@ void Router::open_app_icons(wnk::ui::Ui &ui) {
 
 void Router::switch_profile(wnk::ui::Ui &ui, int key_index, bool back_home) {
     if (!s_.profiles.select(key_index)) return;
+    WNK_LOGI("csweb", "profiles: switch -> %d (back_home=%d)", key_index, back_home ? 1 : 0);
     s_.settings->set(settings::kProfiles, s_.profiles.to_json());
     s_.settings->set_profile(key_index);
     s_.library->switch_profile(key_index);

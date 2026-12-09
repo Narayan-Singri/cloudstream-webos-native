@@ -31,6 +31,7 @@ class PillButton : public wnk::ui::Button {
     PillButton &set_glow_enabled(bool on);
     PillButton &set_suffix(std::string suffix);  // drawn after the text, never cut
     bool selected() const { return selected_; }
+    void trigger_press(double now_ms) { press_until_ms_ = now_ms + 130.0; }
 
  protected:
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;

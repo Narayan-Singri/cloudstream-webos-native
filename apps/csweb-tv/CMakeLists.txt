@@ -13,7 +13,7 @@ if (CSWEB_LEGACY)
     set(CSWEB_APP_ID org.csweb.tv.legacy)
     set(CSWEB_TITLE "CSWeb TV Legacy")
 endif ()
-set(CSWEB_VERSION 0.1.3 CACHE STRING "App version, three integers (the release workflow sets it)")
+set(CSWEB_VERSION 0.1.4 CACHE STRING "App version, three integers (the release workflow sets it)")
 get_filename_component(_csweb_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 
 # The kit remains pinned and unmodified. Its SDL source build gets this third-party guard, after the
@@ -183,6 +183,7 @@ add_executable(csweb-tv
         src/ui/screens/home_screen.cpp
         src/ui/screens/library_screen.cpp
         src/ui/screens/player_screen.cpp
+        src/ui/screens/profile_edit_screen.cpp
         src/ui/screens/profiles_screen.cpp
         src/ui/screens/provider_test_screen.cpp
         src/ui/screens/runtime_setup_screen.cpp
@@ -197,6 +198,7 @@ add_executable(csweb-tv
         src/ui/widgets/glass_dialog.cpp
         src/ui/widgets/glow.cpp
         src/ui/widgets/glow_controls.cpp
+        src/ui/widgets/hero_backdrop_service.cpp
         src/ui/widgets/icons.cpp
         src/ui/widgets/nav_bar.cpp
         src/ui/widgets/pill_button.cpp
@@ -250,17 +252,19 @@ foreach (_f "notoemoji/NotoEmoji%5Bwght%5D.ttf|${_csweb_emoji}/NotoEmoji.ttf|de6
 endforeach ()
 set(_csweb_icons "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
 set(_csweb_brand "${CMAKE_CURRENT_SOURCE_DIR}/assets/brand")  # tools/make_brand.py
+set(_csweb_profiles "${CMAKE_CURRENT_SOURCE_DIR}/assets/profiles")
 add_custom_command(TARGET csweb-tv POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_csweb_fonts}" "$<TARGET_FILE_DIR:csweb-tv>/fonts"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_csweb_icons}" "$<TARGET_FILE_DIR:csweb-tv>/icons"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_csweb_brand}" "$<TARGET_FILE_DIR:csweb-tv>/brand"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_csweb_profiles}" "$<TARGET_FILE_DIR:csweb-tv>/profiles"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_csweb_emoji}" "$<TARGET_FILE_DIR:csweb-tv>/emoji-font"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_csweb_math}" "$<TARGET_FILE_DIR:csweb-tv>/math-font"
         VERBATIM)
 
 set(_csweb_runtimes)
 set(_csweb_bundled_libs ${WNK_FFMPEG_RUNTIME_LIBS})
-set(_csweb_extra_dirs "${_csweb_fonts}" "${_csweb_icons}" "${_csweb_brand}" "${_csweb_emoji}" "${_csweb_math}")
+set(_csweb_extra_dirs "${_csweb_fonts}" "${_csweb_icons}" "${_csweb_brand}" "${_csweb_profiles}" "${_csweb_emoji}" "${_csweb_math}")
 if (CSWEB_RUNTIME_DOWNLOAD)
     # No runtime in the package: runtime-archive/ (above) holds the archives for the release.
     if (WNK_WEBOS AND _csweb_slim_armv7)

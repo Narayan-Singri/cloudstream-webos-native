@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/screens/setup_screen.hpp"
 
+#include "ui/screens/profile_edit_screen.hpp"
+
 #include "profiles/profiles.hpp"
 #include "ui/screens/profiles_screen.hpp"
 #include "ui/theme/theme.hpp"
@@ -154,13 +156,13 @@ void SetupScreen::build_profiles() {
     View *focus = nullptr;
     for (const auto &p : s_.profiles.all()) {
         const int key = p.key_index;
-        auto &a = row.add<ProfileAvatar>(p.name, profiles::initials(p.name), p.image_index,
+        auto &a = row.add<ProfileAvatar>(p.name, profiles::initials(p.name), p.avatar_type, p.art_id, p.initials_color,
                                          [this, key](Ui &ui) { edit_profile(ui, key); }, 160);
         a.name = "setup.profile." + std::to_string(key);
         if (focus == nullptr || key == focus_key_) focus = &a;
     }
     if (s_.profiles.all().size() < 8) {
-        auto &add = row.add<ProfileAvatar>("Add", "+", -1, [this](Ui &ui) { add_profile(ui); }, 160);
+        auto &add = row.add<ProfileAvatar>("Add", [this](Ui &ui) { add_profile(ui); }, 160);
         add.name = "setup.add";
         add.accessible_label = "Add profile";
     }
@@ -200,56 +202,14 @@ void SetupScreen::build_finish() {
 }
 
 void SetupScreen::edit_profile(Ui &ui, int key_index) {
-    const profiles::Profile *p = s_.profiles.find(key_index);
-    if (p == nullptr) return;
-    auto d = std::make_unique<GlassDialog>(p->name);
-    Dialog *dlg = d.get();
-    auto add = [&](const std::string &text, const std::string &icon, std::function<void(Ui &)> fn, const std::string &id) {
-        d->body().add<PillButton>(text, icon, PillButton::Style::Glass, [dlg, fn](Ui &u) {
-            dlg->dismiss(u);
-            fn(u);
-        }, 60).name = "setup.edit." + id;
-    };
-    add("Rename", "", [this, key_index](Ui &u) {
-        const profiles::Profile *q = s_.profiles.find(key_index);
-        ask_profile_name(u, "Rename profile", q ? q->name : "", [this, key_index](Ui &v, const std::string &name) {
-            if (s_.profiles.rename(key_index, name)) {
-                s_.settings->set(settings::kProfiles, s_.profiles.to_json());
-                s_.profile_changed.emit();
-            }
-            focus_key_ = key_index;
-            show_step(&v, 1);
-        });
-    }, "rename");
-    add("Colour", "", [this, key_index](Ui &u) {
-        choose_profile_colour(u, s_, key_index, [this, key_index](Ui &v) {
-            focus_key_ = key_index;
-            show_step(&v, 1);
-        });
-    }, "colour");
-    if (key_index != 0) {
-        add("Remove", "trash", [this, key_index](Ui &u) {
-            if (s_.profiles.selected() == key_index) s_.router->switch_profile(u, 0, false);
-            s_.profiles.remove(key_index);
-            s_.settings->set(settings::kProfiles, s_.profiles.to_json());
-            s_.settings->erase_profile(key_index);
-            s_.library->erase_profile(key_index);
-            show_step(&u, 1);
-        }, "remove");
-    }
-    d->add_button("Close");
-    ui.show_dialog(std::move(d));
+    s_.router->nav().push(ui, std::make_unique<ProfileEditScreen>(s_, key_index, [this, key_index](Ui &u) {
+        focus_key_ = key_index;
+        show_step(&u, 1);
+    }));
 }
 
 void SetupScreen::add_profile(Ui &ui) {
-    ask_profile_name(ui, "New profile", "", [this](Ui &u, const std::string &name) {
-        if (name.empty()) return;
-        const int key = s_.profiles.add(name).key_index;
-        s_.settings->set(settings::kProfiles, s_.profiles.to_json());
-        WNK_LOGI(kCat, "setup: added profile %d", key);
-        focus_key_ = key;
-        show_step(&u, 1);
-    });
+    s_.router->nav().push(ui, std::make_unique<ProfileEditScreen>(s_, -1, [this](Ui &u) { show_step(&u, 1); }));
 }
 
 void SetupScreen::finish(Ui &ui, bool open_extensions) {

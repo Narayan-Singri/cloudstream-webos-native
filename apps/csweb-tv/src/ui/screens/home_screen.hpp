@@ -89,7 +89,8 @@ class HomeScreen : public wnk::ui::Screen {
     std::vector<runtime::RuntimeClient::RequestId> requests_;
     std::vector<runtime::SearchResult> hero_pool_;
     std::unordered_map<std::string, runtime::Details> hero_details_cache_;
-    std::unordered_map<std::string, uint64_t> hero_img_tickets_;
+    uint64_t hero_req_token_ = 0;
+    int last_profile_key_ = -1;
     size_t hero_index_ = 0;
     double hero_idle_ms_ = 0.0;
     bool hero_set_ = false;
@@ -98,6 +99,7 @@ class HomeScreen : public wnk::ui::Screen {
     bool loading_ = false;
     bool ready_ = false;
     bool hero_img_logged_ = false;
+    bool was_p_zero_ = true;
     float scroll_p_ = 0.0f;
 
     float wheel_accum_ = 0.0f;

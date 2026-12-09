@@ -9,6 +9,7 @@
 #include "ui/widgets/art.hpp"
 #include "ui/widgets/glass.hpp"
 #include "ui/widgets/glass_dialog.hpp"
+#include "ui/widgets/hero_backdrop_service.hpp"
 #include "ui/widgets/icons.hpp"
 #include "ui/widgets/pill_button.hpp"
 #include "ui/widgets/poster_card.hpp"
@@ -138,9 +139,6 @@ class HeroBackdropLayer : public View {
     }
 
     ~HeroBackdropLayer() override {
-        if (auto *imgs = glass::images()) {
-            if (in_ticket_ != 0) imgs->cancel(in_ticket_);
-        }
         if (renderer_ != nullptr) {
             if (out_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_tex_);
             if (in_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_tex_);
@@ -149,87 +147,48 @@ class HeroBackdropLayer : public View {
         }
     }
 
-    void set_url(const std::string &url, double now_ms = 0.0) {
-        if (url == curr_url_) return;
+    void set_target(const std::string &url, const std::vector<std::string> &keep_urls, double now_ms = 0.0) {
+        if (url == curr_url_ && out_tex_ != wnk::render::kNoTexture) return;
         curr_url_ = url;
-        if (auto *imgs = glass::images()) {
-            if (in_ticket_ != 0) {
-                imgs->cancel(in_ticket_);
-                in_ticket_ = 0;
-            }
-        }
-        in_rgba_.reset();
-        in_w_ = in_h_ = 0;
-        in_ready_ = false;
-        in_dirty_ = false;
-        if (renderer_ != nullptr && in_tex_ != wnk::render::kNoTexture) {
-            renderer_->destroy_texture(in_tex_);
-            in_tex_ = wnk::render::kNoTexture;
-        }
-        if (renderer_ != nullptr && in_blur_tex_ != wnk::render::kNoTexture) {
-            renderer_->destroy_texture(in_blur_tex_);
-            in_blur_tex_ = wnk::render::kNoTexture;
-        }
-        in_blur_id_ = 0;
-
+        invariant_warned_ = false;
         if (url.empty()) {
-            if (renderer_ != nullptr && out_tex_ != wnk::render::kNoTexture) {
-                renderer_->destroy_texture(out_tex_);
-                out_tex_ = wnk::render::kNoTexture;
+            HeroBackdropService::shared().set_target({}, keep_urls, now_ms);
+            if (renderer_ != nullptr) {
+                if (out_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_tex_);
+                if (in_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_tex_);
+                if (out_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_blur_tex_);
+                if (in_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_blur_tex_);
             }
-            if (renderer_ != nullptr && out_blur_tex_ != wnk::render::kNoTexture) {
-                renderer_->destroy_texture(out_blur_tex_);
-                out_blur_tex_ = wnk::render::kNoTexture;
-            }
-            out_w_ = out_h_ = 0;
-            settled_ = true;
+            out_tex_ = in_tex_ = out_blur_tex_ = in_blur_tex_ = wnk::render::kNoTexture;
+            out_w_ = out_h_ = in_w_ = in_h_ = 0;
+            in_rgba_.reset();
+            in_blur_img_.reset();
+            out_blur_img_.reset();
+            in_ready_ = in_dirty_ = false;
             return;
         }
-
-        settled_ = false;
-        load_start_ms_ = now_ms;
-        in_blur_.set_url(url);
-        if (auto *imgs = glass::images()) {
-            in_ticket_ = imgs->request({url, 1920, 1080}, life_.weak(), [this, url](wnk::image::ImageResult r) {
-                in_ticket_ = 0;
-                if (url != curr_url_) return;
-                settled_ = true;
-                if (r.error != wnk::image::ImageError::None || !r.image) {
-                    WNK_LOGW(kCat, "hero backdrop failed to load: %s", url.c_str());
-                    if (out_tex_ != wnk::render::kNoTexture && on_failed_) on_failed_(url);
-                    return;
-                }
-                in_rgba_ = r.image;
-                in_w_ = r.image->width;
-                in_h_ = r.image->height;
+        HeroBackdropService::shared().set_target(
+            url, keep_urls, now_ms,
+            [this](const HeroBackdropService::Committed &c, bool animate) {
+                if (c.token <= last_token_ && out_tex_ != wnk::render::kNoTexture && c.url == curr_url_) return;
+                last_token_ = c.token;
+                in_rgba_ = c.sharp;
+                in_w_ = c.sharp->width;
+                in_h_ = c.sharp->height;
+                in_blur_img_ = c.blur;
                 in_dirty_ = true;
                 in_ready_ = true;
-                // First hero paints immediately at opacity 1; subsequent changes cross-dissolve 0 -> 1.
-                cf_t_ = (out_tex_ == wnk::render::kNoTexture) ? 1.0f : 0.0f;
-                WNK_LOGI(kCat, "hero backdrop decoded: %dx%d (first=%d) %s", in_w_, in_h_,
-                         out_tex_ == wnk::render::kNoTexture ? 1 : 0, url.c_str());
-            });
-        } else {
-            settled_ = true;
-        }
+                cf_t_ = (!animate || out_tex_ == wnk::render::kNoTexture) ? 1.0f : 0.0f;
+            },
+            on_failed_);
     }
 
     void set_blur_progress(float p) { p_ = std::isfinite(p) ? std::clamp(p, 0.0f, 1.0f) : 0.0f; }
-    bool is_settled() const { return settled_; }
+    bool is_settled() const { return HeroBackdropService::shared().is_settled(); }
 
  protected:
     void update(Ui &ui, float dt) override {
-        // 3-second decode timeout safeguard: if stuck loading with an existing poster, keep it and skip.
-        if (!settled_ && in_ticket_ != 0 && load_start_ms_ > 0.0 &&
-            (ui.now_ms() - load_start_ms_) >= home_tokens::kHeroDecodeTimeoutMs) {
-            WNK_LOGW(kCat, "hero backdrop decode timeout (>3s): %s", curr_url_.c_str());
-            if (auto *imgs = glass::images()) imgs->cancel(in_ticket_);
-            in_ticket_ = 0;
-            settled_ = true;
-            if (out_tex_ != wnk::render::kNoTexture && on_failed_) on_failed_(curr_url_);
-        }
-
-        // Only advance cross-fade AFTER draw() has uploaded in_tex_ (never discard in_rgba_ before upload!)
+        HeroBackdropService::shared().tick(ui.now_ms());
         if (!in_ready_ || in_dirty_ || in_tex_ == wnk::render::kNoTexture) return;
         if (cf_t_ < 1.0f) {
             cf_t_ = std::min(1.0f, cf_t_ + dt / home_tokens::kHeroBackdropCrossfadeSec);
@@ -243,9 +202,10 @@ class HeroBackdropLayer : public View {
             out_w_ = in_w_;
             out_h_ = in_h_;
             out_blur_tex_ = in_blur_tex_;
-            out_blur_img_ = in_blur_.image();
+            out_blur_img_ = in_blur_img_;
             in_tex_ = wnk::render::kNoTexture;
             in_blur_tex_ = wnk::render::kNoTexture;
+            in_blur_img_.reset();
             in_ready_ = false;
         }
     }
@@ -274,31 +234,32 @@ class HeroBackdropLayer : public View {
             return;
         }
         if (in_dirty_ && in_rgba_) {
-            if (renderer_ != nullptr && in_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_tex_);
+            if (renderer_ != nullptr) {
+                if (in_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_tex_);
+                if (in_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(in_blur_tex_);
+            }
             renderer_ = &r;
             in_tex_ = r.create_texture(in_w_, in_h_, in_rgba_->pixels.data());
             in_rgba_.reset();
+            if (in_blur_img_ && in_blur_img_->width > 0) {
+                in_blur_tex_ = r.create_texture(in_blur_img_->width, in_blur_img_->height, in_blur_img_->rgba.data());
+            } else {
+                in_blur_tex_ = wnk::render::kNoTexture;
+            }
             in_dirty_ = false;
-            if (out_tex_ == wnk::render::kNoTexture) {
-                // First hero: promote immediately so it paints at opacity 1 with zero transition.
+            if (out_tex_ == wnk::render::kNoTexture || cf_t_ >= 1.0f) {
+                if (out_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_tex_);
+                if (out_blur_tex_ != wnk::render::kNoTexture) renderer_->destroy_texture(out_blur_tex_);
                 out_tex_ = in_tex_;
                 out_w_ = in_w_;
                 out_h_ = in_h_;
+                out_blur_tex_ = in_blur_tex_;
+                out_blur_img_ = in_blur_img_;
                 in_tex_ = wnk::render::kNoTexture;
+                in_blur_tex_ = wnk::render::kNoTexture;
+                in_blur_img_.reset();
                 in_ready_ = false;
                 cf_t_ = 1.0f;
-            }
-        }
-        const auto &ib = in_blur_.image();
-        if (ib && ib->width > 0 && ib->id != in_blur_id_) {
-            if (renderer_ != nullptr && in_blur_tex_ != wnk::render::kNoTexture) r.destroy_texture(in_blur_tex_);
-            renderer_ = &r;
-            in_blur_id_ = ib->id;
-            in_blur_tex_ = r.create_texture(ib->width, ib->height, ib->rgba.data());
-            if (out_blur_tex_ == wnk::render::kNoTexture) {
-                out_blur_tex_ = in_blur_tex_;
-                out_blur_img_ = ib;
-                in_blur_tex_ = wnk::render::kNoTexture;
             }
         }
 
@@ -312,9 +273,8 @@ class HeroBackdropLayer : public View {
             draw_cover(r, in_tex_, in_w_, in_h_, f, ui.alpha() * cf);
         }
 
-        // Invariant check: at p = 0, at least one sharp layer must be visible once settled.
-        if (p_ <= 0.001f && settled_ && out_tex_ == wnk::render::kNoTexture && in_tex_ == wnk::render::kNoTexture &&
-            !invariant_warned_) {
+        if (p_ <= 0.001f && HeroBackdropService::shared().is_settled() &&
+            out_tex_ == wnk::render::kNoTexture && in_tex_ == wnk::render::kNoTexture && !invariant_warned_) {
             invariant_warned_ = true;
             WNK_LOGW(kCat, "hero invariant failed: p=0 with no sharp texture for %s", curr_url_.c_str());
         }
@@ -336,7 +296,8 @@ class HeroBackdropLayer : public View {
         const float bh = f.h * 0.52f;
         draw_ramp(ui, {f.x, f.y + f.h - bh, f.w, bh}, black, 0.0f, 0.72f * scrim_k, false);
 
-        const auto &pub_img = (in_ready_ && cf > 0.5f && ib) ? ib : out_blur_img_;
+        // Atomic glass publish: matches the active/committed blurred image so NavBar/buttons never lag.
+        const auto &pub_img = (in_ready_ && cf > 0.35f && in_blur_img_) ? in_blur_img_ : out_blur_img_;
         if (pub_img && pub_img->width > 0) {
             glass::publish(ui, {pub_img, f, 0.35f, 0.45f, 0.25f, false});
         }
@@ -345,16 +306,13 @@ class HeroBackdropLayer : public View {
  private:
     FailedFn on_failed_;
     std::string curr_url_;
-    wnk::image::ImageTicket in_ticket_ = 0;
-    double load_start_ms_ = 0.0;
+    uint64_t last_token_ = 0;
     std::shared_ptr<const wnk::image::ImageRGBA> in_rgba_;
-    int out_w_ = 0, out_h_ = 0, in_w_ = 0, in_h_ = 0;
-    bool in_ready_ = false, in_dirty_ = false, settled_ = true, invariant_warned_ = false;
-    float cf_t_ = 1.0f;
-
-    glass::BlurSource in_blur_;
+    std::shared_ptr<const glass::Blurred> in_blur_img_;
     std::shared_ptr<const glass::Blurred> out_blur_img_;
-    uint64_t in_blur_id_ = 0;
+    int out_w_ = 0, out_h_ = 0, in_w_ = 0, in_h_ = 0;
+    bool in_ready_ = false, in_dirty_ = false, invariant_warned_ = false;
+    float cf_t_ = 1.0f;
 
     wnk::render::Renderer *renderer_ = nullptr;
     wnk::render::TextureId out_tex_ = wnk::render::kNoTexture;
@@ -362,7 +320,6 @@ class HeroBackdropLayer : public View {
     wnk::render::TextureId out_blur_tex_ = wnk::render::kNoTexture;
     wnk::render::TextureId in_blur_tex_ = wnk::render::kNoTexture;
     float p_ = 0.0f;
-    wnk::async::Lifetime life_;
 };
 
 // ====================================================================================================
@@ -793,9 +750,17 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     profile_sub_ = s_.profile_changed.subscribe([this] {
         Ui *u = this->ui();
         if (u == nullptr) return;
+        const int cur_prof = s_.profiles.selected();
+        if (cur_prof != last_profile_key_) {
+            last_profile_key_ = cur_prof;
+            provider_.clear();
+            because_key_.clear();
+        }
+        rebuild_resume();
         refresh(*u);
-        if (s_.router->nav().top() == this) u->focus(top_->current_tab());
+        if (s_.router->nav().top() == this) focus_initial(*u);
     });
+    last_profile_key_ = s_.profiles.selected();
     rebuild_resume();
 
     plugins_sub_ = s_.plugins_changed.subscribe([this] {
@@ -815,6 +780,7 @@ bool HomeScreen::is_ready() const {
 
 void HomeScreen::focus_initial(Ui &ui) {
     if (hero_->visible() && hero_play_) ui.focus(hero_play_);
+    else if (state_button_ && state_button_->visible()) ui.focus(state_button_);
     else if (top_) ui.focus(top_->current_tab());
 }
 
@@ -822,7 +788,12 @@ void HomeScreen::on_show(Ui &ui) {
     Screen::on_show(ui);
     if (!shown_) ui.focus(top_->current_tab());
     shown_ = true;
+    HeroBackdropService::shared().check_invariant(ui.now_ms(), "on-show");
     refresh(ui);
+    if (ui.top_dialog() == nullptr && (ui.focused() == nullptr || !is_ancestor_of(ui.focused()))) {
+        WNK_LOGW(kCat, "home: recovered focus on on_show");
+        focus_initial(ui);
+    }
 }
 
 void HomeScreen::on_hide(Ui &ui) {
@@ -934,6 +905,11 @@ bool HomeScreen::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
     using wnk::input::Action;
 
     View *f = ui.focused();
+    if (f == nullptr && ui.top_dialog() == nullptr) {
+        WNK_LOGW(kCat, "home: recovered null focus on key action=%d", static_cast<int>(e.action));
+        focus_initial(ui);
+        return true;
+    }
     if (f == hero_play_ && e.action == Action::Left) {
         advance_hero(-1);
         return true;
@@ -1021,10 +997,7 @@ void HomeScreen::cancel_requests() {
     for (auto id : requests_) s_.runtime->cancel(id);
     requests_.clear();
     pending_.clear();
-    if (auto *imgs = glass::images()) {
-        for (const auto &kv : hero_img_tickets_) imgs->cancel(kv.second);
-    }
-    hero_img_tickets_.clear();
+    ++hero_req_token_;
 }
 
 std::string HomeScreen::chosen_provider() const {
@@ -1097,6 +1070,12 @@ void HomeScreen::maybe_finish_loading() {
     set_banner(hero_ready_);
     sync_dots_header();
     if (!hero_ready_) ready_ = true;
+    if (hero_ready_ && ui() != nullptr && s_.router->nav().top() == this && ui()->top_dialog() == nullptr) {
+        View *f = ui()->focused();
+        if (f == nullptr || f == top_->current_tab() || f == state_button_) {
+            focus_initial(*ui());
+        }
+    }
 }
 
 void HomeScreen::refresh(Ui &ui) {
@@ -1133,6 +1112,18 @@ void HomeScreen::refresh(Ui &ui) {
 
 void HomeScreen::load(Ui &ui, const std::string &provider) {
     cancel_requests();
+    if (scroll_) scroll_->scroll_to(0.0f, true);
+    scroll_p_ = 0.0f;
+    was_p_zero_ = true;
+    wheel_accum_ = 0.0f;
+    last_wheel_step_ms_ = 0.0;
+    edge_side_ = 0;
+    edge_dwell_ms_ = 0.0;
+    edge_lock_until_ms_ = 0.0;
+    if (edge_hint_) edge_hint_->set_side(0);
+    info_fading_ = false;
+    info_fade_t_ = 1.0f;
+    info_swapped_ = false;
     rows_.clear();
     if (hero_dots_ && hero_dots_->parent() != nullptr && rows_box_->is_ancestor_of(hero_dots_->parent())) {
         if (auto *old_h = dynamic_cast<RowHeader *>(hero_dots_->parent())) old_h->set_dots(nullptr);
@@ -1149,7 +1140,7 @@ void HomeScreen::load(Ui &ui, const std::string &provider) {
     hero_ready_ = false;
     ready_ = false;
     set_banner(false);
-    backdrop_->set_url({}, ui.now_ms());
+    backdrop_->set_target({}, {}, ui.now_ms());
     provider_ = provider;
     provider_button_->set_text(provider.empty() ? "Source: none" : provider);
     if (provider.empty()) {
@@ -1219,6 +1210,11 @@ void HomeScreen::update(Ui &ui, float dt) {
 
     if (backdrop_->visible()) {
         backdrop_->set_blur_progress(scroll_p_);
+        const bool p_zero = scroll_p_ <= 0.001f;
+        if (p_zero && !was_p_zero_) {
+            HeroBackdropService::shared().check_invariant(ui.now_ms(), "return-p0");
+        }
+        was_p_zero_ = p_zero;
         const float scroll_fade = 1.0f - smoothstep01(0.0f, home_tokens::kHeroFadeEndP, scroll_p_);
         hero_->set_opacity(scroll_fade * info_alpha);
         hero_->set_translation({0.0f, -scroll_p_ * home_tokens::kHeroDetailsShiftY + info_drift_y});
@@ -1397,12 +1393,8 @@ void HomeScreen::prefetch_neighbors() {
                                 hero_details_cache_[it.url] = *details;
                                 const std::string img = !details->background_url.empty() ? details->background_url
                                                                                        : details->poster_url;
-                                if (!img.empty() && glass::images() != nullptr && !hero_img_tickets_.count(img)) {
-                                    const uint64_t tk = glass::images()->request({img, 1920, 1080}, life_.weak(),
-                                                                                 [this, img](wnk::image::ImageResult) {
-                                                                                     hero_img_tickets_.erase(img);
-                                                                                 });
-                                    if (tk != 0) hero_img_tickets_[img] = tk;
+                                if (!img.empty()) {
+                                    HeroBackdropService::shared().prefetch(img, ui() ? ui()->now_ms() : 0.0);
                                 }
                             }));
     };
@@ -1413,6 +1405,7 @@ void HomeScreen::prefetch_neighbors() {
 void HomeScreen::load_hero_at(size_t index) {
     if (index >= hero_pool_.size()) return;
     hero_idle_ms_ = 0.0;
+    const uint64_t req_tok = ++hero_req_token_;
     const runtime::SearchResult item = hero_pool_[index];
     if (const auto it = hero_details_cache_.find(item.url); it != hero_details_cache_.end()) {
         hero_item_ = item;
@@ -1432,8 +1425,8 @@ void HomeScreen::load_hero_at(size_t index) {
                         [details](const nlohmann::json &e) {
                             if (e.value("event", "") == "details") *details = runtime::parse_details(e);
                         },
-                        core::guarded(life_.weak(), [this, item, index, details, provider](bool ok, const std::string &) {
-                            if (provider != provider_) return;
+                        core::guarded(life_.weak(), [this, item, index, details, provider, req_tok](bool ok, const std::string &) {
+                            if (provider != provider_ || req_tok != hero_req_token_) return;
                             if (!ok || details->name.empty()) {
                                 if (!hero_done_) {
                                     if (index + 1 < hero_pool_.size()) {
@@ -1489,7 +1482,20 @@ void HomeScreen::apply_hero_details(const runtime::Details &d) {
 void HomeScreen::show_hero(const runtime::Details &d, bool animate_crossfade) {
     if (!loading_) set_banner(true);
     const double now = ui() ? ui()->now_ms() : 0.0;
-    backdrop_->set_url(!d.background_url.empty() ? d.background_url : d.poster_url, now);
+    const std::string url = !d.background_url.empty() ? d.background_url : d.poster_url;
+    std::vector<std::string> keep;
+    if (!url.empty()) keep.push_back(url);
+    if (hero_pool_.size() > 1) {
+        const size_t n = hero_pool_.size();
+        for (size_t idx : {(hero_index_ + n - 1) % n, (hero_index_ + 1) % n}) {
+            if (auto it = hero_details_cache_.find(hero_pool_[idx].url); it != hero_details_cache_.end()) {
+                const std::string &u = !it->second.background_url.empty() ? it->second.background_url
+                                                                          : it->second.poster_url;
+                if (!u.empty()) keep.push_back(u);
+            }
+        }
+    }
+    backdrop_->set_target(url, keep, now);
     if (animate_crossfade) {
         pending_hero_details_ = d;
         info_fading_ = true;
