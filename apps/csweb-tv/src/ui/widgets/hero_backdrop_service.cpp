@@ -14,6 +14,27 @@ namespace csweb::ui {
 namespace {
 constexpr const char *kCat = "csweb";
 constexpr double kWatchdogDelayMs = 500.0;
+
+void draw_scrim_ramp(wnk::ui::Ui &ui, const wnk::Rect &rect, float a0, float a1, bool horizontal) {
+    auto &r = ui.renderer();
+    const int steps = 16;
+    const wnk::render::Color black = theme::Color::hex(0x000000FF);
+    if (horizontal) {
+        const float sw = rect.w / static_cast<float>(steps);
+        for (int i = 0; i < steps; ++i) {
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(steps);
+            const float a = a0 + (a1 - a0) * t;
+            if (a > 0.002f) r.fill_rect({rect.x + sw * i, rect.y, sw + 0.6f, rect.h}, ui.fade(black.with_alpha(a)));
+        }
+    } else {
+        const float sh = rect.h / static_cast<float>(steps);
+        for (int i = 0; i < steps; ++i) {
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(steps);
+            const float a = a0 + (a1 - a0) * t;
+            if (a > 0.002f) r.fill_rect({rect.x, rect.y + sh * i, rect.w, sh + 0.6f}, ui.fade(black.with_alpha(a)));
+        }
+    }
+}
 }  // namespace
 
 HeroBackdropService &HeroBackdropService::shared() {
@@ -223,6 +244,12 @@ void SharedBlurredBackdropView::draw(wnk::ui::Ui &ui) {
             const float os = home_tokens::kHeroBlurOverscan;
             const wnk::Rect bd{f.x - f.w * (os - 1.0f) * 0.5f, f.y - f.h * (os - 1.0f) * 0.5f, f.w * os, f.h * os};
             r.draw_image(tex_, bd, ui.fade(home_tokens::kWhite));
+            // Match Home's scrolled (p=1) legibility scrims so text is crisp over bright posters.
+            const wnk::render::Color black = theme::Color::hex(0x000000FF);
+            r.fill_rect(f, ui.fade(black.with_alpha(home_tokens::kSharedBlurBaseScrimAlpha)));
+            draw_scrim_ramp(ui, {f.x, f.y, f.w * 0.58f, f.h}, home_tokens::kSharedBlurLeftScrimAlpha, 0.0f, true);
+            const float bh = f.h * 0.52f;
+            draw_scrim_ramp(ui, {f.x, f.y + f.h - bh, f.w, bh}, 0.0f, home_tokens::kSharedBlurBottomScrimAlpha, false);
             glass::publish(ui, {blur_img_, f, 0.35f, 0.45f, 0.25f, false});
             return;
         }

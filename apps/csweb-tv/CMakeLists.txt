@@ -195,8 +195,10 @@ add_executable(csweb-tv
         src/ui/screens/settings_screen.cpp
         src/ui/screens/setup_screen.cpp
         src/ui/screens/splash_screen.cpp
+        src/ui/screens/tab_host_screen.cpp
         src/ui/theme/theme.cpp
         src/ui/widgets/art.cpp
+        src/ui/widgets/edge_scroll_rail.cpp
         src/ui/widgets/episode_row.cpp
         src/ui/widgets/glass.cpp
         src/ui/widgets/glass_dialog.cpp

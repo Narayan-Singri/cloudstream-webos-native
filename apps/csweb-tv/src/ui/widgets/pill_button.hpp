@@ -9,6 +9,7 @@
 // episode's "· 100 %") is kept whole after it.
 #pragma once
 
+#include "ui/theme/theme.hpp"
 #include "ui/widgets/glass.hpp"
 #include "ui/widgets/glow.hpp"
 #include "ui/widgets/icons.hpp"
@@ -21,8 +22,21 @@ namespace csweb::ui {
 
 class PillButton : public wnk::ui::Button {
  public:
+    struct Metrics {
+        float height;
+        float icon_size;
+        float h_pad;
+        float icon_gap;
+        float text_size;
+    };
+    static constexpr float kDefaultHeight = 64.0f;
+    static constexpr Metrics nav_metrics() {
+        return {kDefaultHeight, kDefaultHeight * 0.42f, kDefaultHeight * 0.47f, 12.0f, theme::kLabel + 2.0f};
+    }
+
     enum class Style { Primary, Glass, Ghost };
-    PillButton(std::string text, std::string icon, Style style, wnk::ui::ClickHandler on_click = {}, float height = 64);
+    PillButton(std::string text, std::string icon, Style style, wnk::ui::ClickHandler on_click = {},
+               float height = kDefaultHeight);
     PillButton &set_selected(bool on);  // Ghost tabs: the section shown, marked when not focused
     PillButton &set_icon(std::string icon);
     PillButton &set_frosted(bool on);

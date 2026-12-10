@@ -9,7 +9,7 @@
 #include "runtime/runtime_install.hpp"
 #include "runtime/runtime_launcher.hpp"
 #include "settings/preferences.hpp"
-#include "ui/screens/home_screen.hpp"
+#include "ui/screens/tab_host_screen.hpp"
 #include "ui/screens/player_screen.hpp"
 #include "ui/screens/runtime_setup_screen.hpp"
 #include "ui/screens/setup_screen.hpp"
@@ -204,7 +204,8 @@ void Application::on_start(wnk::app::Context &ctx) {
     nav_ = &ui.root().add<wnk::ui::Navigator>();
     router_ = std::make_unique<Router>(services_, *nav_);
     services_.router = router_.get();
-    auto *home = static_cast<ui::HomeScreen *>(&nav_->push(ui, std::make_unique<ui::HomeScreen>(services_)));
+    auto *host = static_cast<ui::TabHostScreen *>(&nav_->push(ui, std::make_unique<ui::TabHostScreen>(services_)));
+    auto *home = host->home();
 
     plugins_->start();
     if (!need_setup) runtime_->start();

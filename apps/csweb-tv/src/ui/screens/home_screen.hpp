@@ -16,6 +16,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ui/widgets/edge_scroll_rail.hpp"
+
 namespace csweb::ui {
 
 class EdgeHintOverlay;
@@ -23,7 +25,7 @@ class GoUpButton;
 class HeaderBlurBand;
 class HeroBackdropLayer;
 class HeroDots;
-class HomeRail;
+using HomeRail = EdgeScrollRail;
 class PillButton;
 class RowHeader;
 class TopBar;

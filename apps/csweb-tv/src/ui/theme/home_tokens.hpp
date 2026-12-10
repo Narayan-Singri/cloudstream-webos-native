@@ -66,6 +66,11 @@ inline glass::Style header_blur_strong() {
     return s;
 }
 
+// ---- Shared Blurred Backdrop Scrim Tokens (matches Home p=1 legibility) ----------------------------
+inline constexpr float kSharedBlurBaseScrimAlpha = 0.14f;    // subtle uniform darkening over bright posters
+inline constexpr float kSharedBlurLeftScrimAlpha = 0.32f;    // matches Home p=1 left ramp (0.58 * 0.55)
+inline constexpr float kSharedBlurBottomScrimAlpha = 0.40f;  // matches Home p=1 bottom ramp (0.72 * 0.55)
+
 // ---- Colours ----------------------------------------------------------------------------------------
 inline constexpr Color kWhite = Color::hex(0xFFFFFFFF);
 inline constexpr Color kHeroMetaColor = Color::hex(0xFFFFFFB8);

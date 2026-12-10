@@ -11,6 +11,7 @@
 #include "ui/screens/provider_test_screen.hpp"
 #include "ui/screens/search_screen.hpp"
 #include "ui/screens/settings_screen.hpp"
+#include "ui/screens/tab_host_screen.hpp"
 
 #include "wnk/log.hpp"
 
@@ -19,7 +20,11 @@ namespace csweb::app {
 Router::Router(Services &services, wnk::ui::Navigator &nav) : s_(services), nav_(nav) {}
 
 void Router::open_tab(wnk::ui::Ui &ui, Tab tab) {
-    nav_.pop_to_root(ui);  // Home is the root
+    nav_.pop_to_root(ui);  // TabHostScreen is the root
+    if (auto *host = dynamic_cast<ui::TabHostScreen *>(nav_.top())) {
+        host->switch_to(ui, tab, true);
+        return;
+    }
     switch (tab) {
         case Tab::Home: break;
         case Tab::Search: nav_.push(ui, std::make_unique<ui::SearchScreen>(s_)); break;
@@ -30,6 +35,10 @@ void Router::open_tab(wnk::ui::Ui &ui, Tab tab) {
 
 void Router::open_search(wnk::ui::Ui &ui, const std::string &query) {
     nav_.pop_to_root(ui);
+    if (auto *host = dynamic_cast<ui::TabHostScreen *>(nav_.top())) {
+        host->open_search(ui, query);
+        return;
+    }
     auto &screen = static_cast<ui::SearchScreen &>(nav_.push(ui, std::make_unique<ui::SearchScreen>(s_)));
     screen.start_query(ui, query);
 }

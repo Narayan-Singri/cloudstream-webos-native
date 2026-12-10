@@ -86,14 +86,15 @@ PillButton &PillButton::set_icon(std::string icon) {
     return *this;
 }
 
-float PillButton::text_size() const { return height_ >= 64 ? theme::kLabel + 2 : theme::kCaption; }
+float PillButton::text_size() const { return height_ >= kDefaultHeight ? nav_metrics().text_size : theme::kCaption; }
 
 wnk::Size PillButton::measure_content(Ui &ui, wnk::Size available) {
-    const float icon = icon_.empty() ? 0 : height_ * 0.42f;
+    const auto nm = nav_metrics();
+    const float icon = icon_.empty() ? 0 : height_ * (nm.icon_size / nm.height);
     if (text().empty()) return {height_, height_};
     const wnk::render::TextStyle s{ui.theme().bold, text_size(), theme::kText};
-    const float pad = height_ * 0.47f;
-    const float gap = icon > 0 ? 12 : 0;
+    const float pad = height_ * (nm.h_pad / nm.height);
+    const float gap = icon > 0 ? nm.icon_gap : 0;
     const float natural = pad * 2 + icon + gap + ui.renderer().measure_text(s, text() + suffix_);
     // No wider than the room given (a dialog's content width); draw() ends the text in an ellipsis.
     // A width under two heights is a measuring pass without room, not a limit.
@@ -103,12 +104,13 @@ wnk::Size PillButton::measure_content(Ui &ui, wnk::Size available) {
 
 void PillButton::layout_content(Ui &ui, const wnk::Rect &content) {
     if (icon_.empty()) return;
-    const float icon = height_ * 0.42f;
+    const auto nm = nav_metrics();
+    const float icon = height_ * (nm.icon_size / nm.height);
     float x;
     if (text().empty()) {
         x = content.x + (content.w - icon) * 0.5f;
     } else {
-        x = content.x + height_ * 0.47f;
+        x = content.x + height_ * (nm.h_pad / nm.height);
     }
     const wnk::Rect r{x, content.y + (content.h - icon) * 0.5f, icon, icon};
     icon_light_->layout(ui, r);
