@@ -13,6 +13,7 @@
 #include "ui/widgets/icons.hpp"
 #include "ui/widgets/pill_button.hpp"
 #include "ui/widgets/poster_card.hpp"
+#include "ui/widgets/source_dropdown.hpp"
 #include "ui/widgets/top_bar.hpp"
 #include "ui/widgets/type_chips.hpp"
 
@@ -695,7 +696,31 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
 
     plugins_sub_ = s_.plugins_changed.subscribe([this] {
         if (Ui *u = ui()) refresh(*u);
+        if (source_dropdown_ && source_dropdown_->is_open()) {
+            const auto valid =
+                settings::preferred_providers(s_.plugins->providers(), settings::read_filters(*s_.settings), true);
+            source_dropdown_->update_providers(valid, provider_, s_.plugins->providers().empty());
+        }
     });
+
+    source_dropdown_ = &add<SourceDropdown>(
+        *provider_button_,
+        [this]() -> float {
+            if (scroll_p_ <= 0.01f && hero_next_ && hero_next_->frame().h > 0.0f && provider_button_ &&
+                provider_button_->frame().h > 0.0f) {
+                return hero_next_->frame().bottom() - provider_button_->frame().y;
+            }
+            if (last_source_window_h_ > 0.0f) return last_source_window_h_;
+            return 1080.0f * home_tokens::kSourceWindowFallbackHeightRatio;
+        },
+        [this](Ui &u, const std::string &value) {
+            const std::string name = value == kRandomProvider ? random_provider() : value;
+            s_.settings->set(kHomeProvider, name.empty() ? std::string(kNoneProvider) : name);
+            load(u, chosen_provider());
+        },
+        [this](Ui &, const std::set<std::string> &types) {
+            settings::put_set(*s_.settings, settings::kHomeTypes, types);
+        });
 }
 
 HomeScreen::~HomeScreen() { cancel_requests(); }
@@ -816,7 +841,7 @@ bool HomeScreen::step_row(Ui &ui, int delta) {
 }
 
 bool HomeScreen::on_wheel(Ui &ui, float notches) {
-    if (ui.top_dialog() != nullptr) return false;
+    if (ui.top_dialog() != nullptr || (source_dropdown_ && source_dropdown_->is_open())) return false;
     wheel_accum_ += notches;
     if (std::fabs(wheel_accum_) < 0.5f) return true;
     if (ui.now_ms() - last_wheel_step_ms_ < home_tokens::kWheelCooldownMs) {
@@ -832,6 +857,7 @@ bool HomeScreen::on_wheel(Ui &ui, float notches) {
 
 bool HomeScreen::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
     if (e.phase == wnk::input::Phase::Release) return false;
+    if (source_dropdown_ && source_dropdown_->is_open()) return false;
     using wnk::input::Action;
 
     View *f = ui.focused();
@@ -1155,8 +1181,14 @@ void HomeScreen::update(Ui &ui, float dt) {
     }
     header_blur_->set_opacity(scroll_p_);
 
+    if (scroll_p_ <= 0.01f && hero_next_ && hero_next_->frame().h > 0.0f && provider_button_ &&
+        provider_button_->frame().h > 0.0f) {
+        last_source_window_h_ = hero_next_->frame().bottom() - provider_button_->frame().y;
+    }
+
+    const bool source_open = source_dropdown_ && source_dropdown_->is_open();
     const bool hero_active = hero_ready_ && hero_pool_.size() > 1 && scroll_p_ <= 0.01f &&
-                             s_.router->nav().top() == this && ui.top_dialog() == nullptr && shown_;
+                             s_.router->nav().top() == this && ui.top_dialog() == nullptr && !source_open && shown_;
     if (hero_active) {
         hero_idle_ms_ += static_cast<double>(dt) * 1000.0;
         if (hero_idle_ms_ >= home_tokens::HERO_AUTO_ADVANCE_MS) {
@@ -1437,63 +1469,14 @@ void HomeScreen::show_hero(const runtime::Details &d, bool animate_crossfade) {
 }
 
 void HomeScreen::open_provider_picker(Ui &ui) {
-    static constexpr float kPanel = 1240, kGap = 12, kTileHeight = 60;
-    static constexpr int kColumns = 3;
-    static constexpr float kContent = GlassDialog::content_width(kPanel);
-    static constexpr float kTileWidth = (kContent - kGap * (kColumns - 1)) / kColumns;
-    auto dialog = std::make_unique<GlassDialog>("Choose a source", "The home page shows one source at a time.");
-    GlassDialog *dlg = dialog.get();
-    dlg->set_panel_width(kPanel);
+    if (!source_dropdown_) return;
+    if (source_dropdown_->is_open()) {
+        source_dropdown_->close_morph(ui);
+        return;
+    }
     const auto valid = settings::preferred_providers(s_.plugins->providers(), settings::read_filters(*s_.settings), true);
-    auto fill = std::make_shared<std::function<void(const std::set<std::string> &)>>();
-
-    dlg->body().add<Label>("Types", TextRole::Small).set_color(theme::kTextSecondary);
-    auto &chips = dlg->body().add<TypeChips>(0, [this, fill](Ui &, const std::set<std::string> &types) {
-        settings::put_set(*s_.settings, settings::kHomeTypes, types);
-        (*fill)(types);
-    });
-    chips.set_outline_style(true);
-    chips.set_width(Dim::fixed(kContent));
-
-    auto &heading = dlg->body().add<Label>("Sources", TextRole::Small);
-    heading.set_color(theme::kTextSecondary);
-    heading.set_padding({0, 14, 0, 0});
-    auto &scroll = dlg->body().add<ScrollView>();
-    scroll.set_width(Dim::fixed(kContent)).set_height(Dim::fixed(400));
-    auto *grid = &scroll.add<Grid>(kColumns, kGap);
-    auto choose = [this, dlg](const std::string &value) {
-        return [this, dlg, value](Ui &ui) {
-            const std::string name = value == kRandomProvider ? random_provider() : value;
-            s_.settings->set(kHomeProvider, name.empty() ? std::string(kNoneProvider) : name);
-            dlg->dismiss(ui);
-            load(ui, chosen_provider());
-        };
-    };
-    auto current = std::make_shared<View *>(nullptr);
-    *fill = [this, grid, &heading, valid, choose, current](const std::set<std::string> &types) {
-        grid->clear_children();
-        *current = nullptr;
-        auto tile = [&](const std::string &text, const std::string &icon, const std::string &value, bool chosen) {
-            auto &b = grid->add<PillButton>(text, chosen ? "check" : icon, PillButton::Style::Glass, choose(value), kTileHeight);
-            b.set_outline_style(true);
-            b.set_selected(chosen);
-            b.set_width(Dim::fixed(kTileWidth));
-            if (chosen) *current = &b;
-            return &b;
-        };
-        tile("None", "", kNoneProvider, provider_.empty());
-        tile("Random", "refresh", kRandomProvider, false);
-        const auto providers = settings::home_providers(valid, types);
-        for (const auto &p : providers) tile(p.name, "", p.name, p.name == provider_)->name = "provider." + p.name;
-        heading.set_text(providers.empty() ? "Sources · none for these types"
-                                           : "Sources · " + std::to_string(providers.size()));
-    };
     const auto types = settings::get_set(*s_.settings, settings::kHomeTypes, settings::default_chip_types());
-    chips.set(valid, types);
-    (*fill)(types);
-    dlg->add_outline_button("Close");
-    ui.show_dialog(std::move(dialog));
-    if (*current != nullptr) ui.focus(*current);
+    source_dropdown_->open(ui, valid, types, provider_, s_.plugins->providers().empty());
 }
 
 }  // namespace csweb::ui

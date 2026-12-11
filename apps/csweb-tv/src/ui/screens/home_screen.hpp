@@ -28,6 +28,7 @@ class HeroDots;
 using HomeRail = EdgeScrollRail;
 class PillButton;
 class RowHeader;
+class SourceDropdown;
 class TopBar;
 
 class HomeScreen : public wnk::ui::Screen {
@@ -129,6 +130,8 @@ class HomeScreen : public wnk::ui::Screen {
     double requested_ms_ = 0;
     bool first_row_logged_ = false;
     PillButton *provider_button_ = nullptr;
+    SourceDropdown *source_dropdown_ = nullptr;
+    float last_source_window_h_ = 0.0f;
     wnk::ui::Column *content_ = nullptr;
     wnk::ui::Column *hero_ = nullptr;
     wnk::ui::Label *hero_title_ = nullptr, *hero_meta_ = nullptr, *hero_plot_ = nullptr, *hero_tagline_ = nullptr;

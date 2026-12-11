@@ -71,6 +71,15 @@ inline constexpr float kSharedBlurBaseScrimAlpha = 0.14f;    // subtle uniform d
 inline constexpr float kSharedBlurLeftScrimAlpha = 0.32f;    // matches Home p=1 left ramp (0.58 * 0.55)
 inline constexpr float kSharedBlurBottomScrimAlpha = 0.40f;  // matches Home p=1 bottom ramp (0.72 * 0.55)
 
+// ---- Morph Dropdown & Home Source Window Tokens -----------------------------------------------------
+inline constexpr float kSourceWindowLeftAnchor = 1180.0f;         // left edge near NavBar's "Settings" tab
+inline constexpr float kSourceWindowMinWidth = 520.0f;            // minimum width at 1080p
+inline constexpr float kSourceWindowFallbackHeightRatio = 0.52f;  // 52% of 1080p height when ">" unmeasured
+inline constexpr float kSourceWindowRadius = 28.0f;               // squircle corner radius
+inline constexpr float kMorphOpenSec = 0.32f;                     // 320ms FLIP expand
+inline constexpr float kMorphCloseSec = 0.22f;                    // 220ms collapse
+inline constexpr float kMorphBlurFadeSec = 0.15f;                 // 150ms staged backdrop-blur cross-fade
+
 // ---- Colours ----------------------------------------------------------------------------------------
 inline constexpr Color kWhite = Color::hex(0xFFFFFFFF);
 inline constexpr Color kHeroMetaColor = Color::hex(0xFFFFFFB8);

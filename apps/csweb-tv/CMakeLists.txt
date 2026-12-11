@@ -206,6 +206,7 @@ add_executable(csweb-tv
         src/ui/widgets/glow_controls.cpp
         src/ui/widgets/hero_backdrop_service.cpp
         src/ui/widgets/icons.cpp
+        src/ui/widgets/morph_dropdown.cpp
         src/ui/widgets/nav_bar.cpp
         src/ui/widgets/pill_button.cpp
         src/ui/widgets/pin_pad.cpp
@@ -214,6 +215,7 @@ add_executable(csweb-tv
         src/ui/widgets/profile_avatar.cpp
         src/ui/widgets/quality_badge.cpp
         src/ui/widgets/seek_bar.cpp
+        src/ui/widgets/source_dropdown.cpp
         src/ui/widgets/top_bar.cpp
         src/ui/widgets/type_chips.cpp)
 target_link_libraries(csweb-tv PRIVATE csweb_core csweb_player wnk_app wnk_media_ui
