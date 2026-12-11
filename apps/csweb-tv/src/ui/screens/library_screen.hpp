@@ -9,10 +9,14 @@
 #include "app/router.hpp"
 
 #include "wnk/ui/collection.hpp"
-#include "wnk/ui/forms.hpp"
 #include "wnk/ui/navigation.hpp"
 
 namespace csweb::ui {
+
+class LibraryTabs;
+class ShadowLabel;
+class SortButton;
+class SortDropdown;
 
 class LibraryScreen : public wnk::ui::Screen {
  public:
@@ -21,15 +25,16 @@ class LibraryScreen : public wnk::ui::Screen {
 
  private:
     void rebuild();
-    void choose_sorting(wnk::ui::Ui &ui);
+    void toggle_sorting(wnk::ui::Ui &ui);
     library::ListSorting sorting() const;
     app::Services &s_;
     int tab_ = 0;
     std::vector<library::Bookmark> shown_;
-    wnk::ui::Tabs *tabs_ = nullptr;
-    wnk::ui::Button *sort_ = nullptr;
+    LibraryTabs *tabs_ = nullptr;
+    SortButton *sort_ = nullptr;
     wnk::ui::CollectionView *grid_ = nullptr;
-    wnk::ui::Label *empty_ = nullptr;
+    ShadowLabel *empty_ = nullptr;
+    SortDropdown *sort_dropdown_ = nullptr;
     bool shown_once_ = false;
     core::Signal::Subscription sub_;
 };
