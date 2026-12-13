@@ -66,6 +66,15 @@ void TabHostScreen::apply_slide(Screen *s, float x, float alpha, bool show_top_b
         if (auto *tb = search_->top_bar()) tb->set_visible(show_top_bar);
         return;
     }
+    if (s == settings_) {
+        auto *ss = static_cast<SettingsScreen *>(settings_);
+        if (ss->content_layer()) {
+            ss->content_layer()->set_translation({x, 0.0f});
+            ss->content_layer()->set_opacity(alpha);
+            if (auto *tb = ss->top_bar()) tb->set_visible(show_top_bar);
+            return;
+        }
+    }
     s->set_translation({x, 0.0f});
     s->set_opacity(alpha);
     if (auto *tb = find_top_bar(s)) {
@@ -78,13 +87,10 @@ void TabHostScreen::deactivate_tab(app::Router::Tab tab, Screen *s) {
     if (!s) return;
     apply_slide(s, 0.0f, 1.0f, true);
     s->set_visible(false);
-    // Keep Home (preserves scroll/hero/focus) and Search (preserves query/results); unmount Library/Settings.
+    // Keep Home, Search, and Settings alive (preserves TopBar/ProfileButton and scroll/focus); unmount Library.
     if (tab == app::Router::Tab::Library && library_) {
         remove_child(library_);
         library_ = nullptr;
-    } else if (tab == app::Router::Tab::Settings && settings_) {
-        remove_child(settings_);
-        settings_ = nullptr;
     }
 }
 

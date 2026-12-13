@@ -71,6 +71,7 @@ class MorphDropdown : public wnk::ui::View {
 
         void set_selected(bool on) { selected_ = on; }
         bool selected() const { return selected_; }
+        void set_pill_selected_style(bool on) { pill_selected_ = on; }
 
      protected:
         wnk::Size measure_content(wnk::ui::Ui &ui, wnk::Size available) override;
@@ -83,6 +84,7 @@ class MorphDropdown : public wnk::ui::View {
         std::string label_;
         bool has_icon_ = false;
         bool selected_ = false;
+        bool pill_selected_ = false;
         wnk::ui::ClickHandler on_click_;
         IconView *chev_shadow_ = nullptr;
         IconView *chev_ = nullptr;
@@ -97,6 +99,9 @@ class MorphDropdown : public wnk::ui::View {
     float content_alpha() const { return content_alpha_; }
     void set_on_open_changed(std::function<void(bool)> cb) { on_open_changed_ = std::move(cb); }
 
+    void set_anchor(wnk::ui::View *anchor) { anchor_ = anchor; }
+    wnk::ui::View &anchor() const { return *anchor_; }
+
     void open_morph(wnk::ui::Ui &ui);
     void close_morph(wnk::ui::Ui &ui);
 
@@ -105,7 +110,6 @@ class MorphDropdown : public wnk::ui::View {
     virtual void layout_body(wnk::ui::Ui &ui, const wnk::Rect &panel_rect) = 0;
     virtual void update_body(wnk::ui::Ui &ui, float dt, float content_alpha) = 0;
 
-    wnk::ui::View &anchor() const { return anchor_; }
     wnk::ui::View &body() { return *body_; }
 
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
@@ -116,7 +120,7 @@ class MorphDropdown : public wnk::ui::View {
  private:
     class BackdropView;
     class BodyView;
-    wnk::ui::View &anchor_;
+    wnk::ui::View *anchor_ = nullptr;
     float corner_radius_ = kDefaultCornerRadius;
     BackdropView *backdrop_ = nullptr;
     wnk::ui::View *body_ = nullptr;

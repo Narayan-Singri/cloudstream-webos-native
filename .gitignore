@@ -16,3 +16,6 @@ __pycache__/
 *.pyc
 *.dex
 /runtime/dist/
+*.ipk
+.env
+node_modules/

@@ -26,6 +26,8 @@
 namespace csweb::ui {
 
 class PillButton;
+class EdgeScrollRail;
+class FilterDropdown;
 class TopBar;
 
 class SearchScreen : public wnk::ui::Screen {
@@ -81,6 +83,7 @@ class SearchScreen : public wnk::ui::Screen {
     wnk::ui::View *clear_text_btn_ = nullptr;
     wnk::ui::View *search_pill_ = nullptr;
     wnk::ui::View *filter_btn_ = nullptr;
+    FilterDropdown *filter_dropdown_ = nullptr;
 
     wnk::ui::View *panel_box_ = nullptr;
     wnk::ui::ScrollView *panel_scroll_ = nullptr;

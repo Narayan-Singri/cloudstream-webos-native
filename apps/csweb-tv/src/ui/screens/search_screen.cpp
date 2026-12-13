@@ -10,10 +10,10 @@
 #include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/hero_backdrop_service.hpp"
 #include "ui/widgets/icons.hpp"
+#include "ui/widgets/morph_dropdown.hpp"
 #include "ui/widgets/pill_button.hpp"
 #include "ui/widgets/poster_card.hpp"
 #include "ui/widgets/top_bar.hpp"
-#include "ui/widgets/type_chips.hpp"
 
 #include "wnk/log.hpp"
 #include "wnk/ui/ui.hpp"
@@ -156,7 +156,7 @@ class PlainIconButton : public View {
     float hover_t_ = 0.0f;
 };
 
-// Plain white single-line ellipsised row title (1.03x left-origin scale + drop shadow on focus).
+// Plain white single-line ellipsised row title (1.03x left-origin scale + drop shadow + ">" chevron on focus).
 class PanelRowTitleButton : public View {
  public:
     PanelRowTitleButton(std::string text, ClickHandler on_click)
@@ -165,6 +165,12 @@ class PanelRowTitleButton : public View {
         set_focus_ring(false);
         set_width(Dim::fill());
         accessible_label = text_;
+        chev_shadow_ = &add<IconView>(icon_url("chevron-right", true));
+        chev_shadow_->set_opacity(0.0f);
+        chev_shadow_->set_visible(false);
+        chev_ = &add<IconView>(icon_url("chevron-right"));
+        chev_->set_opacity(0.0f);
+        chev_->set_visible(false);
     }
 
  protected:
@@ -176,10 +182,25 @@ class PanelRowTitleButton : public View {
         return true;
     }
 
+    void layout_content(Ui &ui, const wnk::Rect &c) override {
+        const float csz = 16.0f;
+        const float cx = c.x + 2.0f + 4.0f * hover_t_;
+        const float cy = c.y + (c.h - csz) * 0.5f;
+        chev_shadow_->layout(ui, {cx, cy + 1.5f, csz, csz});
+        chev_->layout(ui, {cx, cy, csz, csz});
+    }
+
     void update(Ui &ui, float dt) override {
         View::update(ui, dt);
         const float target = ui.is_focused(this) ? 1.0f : 0.0f;
+        const float prev = hover_t_;
         hover_t_ += (target - hover_t_) * std::min(1.0f, dt / 0.15f);
+        const bool show_chev = hover_t_ > 0.01f;
+        chev_->set_visible(show_chev);
+        chev_shadow_->set_visible(show_chev);
+        chev_->set_opacity(hover_t_);
+        chev_shadow_->set_opacity(0.45f * hover_t_);
+        if (std::fabs(hover_t_ - prev) > 0.001f) layout_content(ui, frame());
     }
 
     void draw(Ui &ui) override {
@@ -189,23 +210,27 @@ class PanelRowTitleButton : public View {
         const float alpha = 0.88f + 0.12f * hover_t_;
         const wnk::render::TextStyle fg{ui.theme().regular, sz,
                                         ui.fade(theme::Color::hex(0xFFFFFFFF).with_alpha(alpha))};
+        const float tx = f.x + 22.0f * hover_t_;
+        const float room = std::max(0.0f, f.right() - 8.0f - tx);
         std::string shown = text_;
-        if (r.measure_text(fg, shown) > f.w - 8.0f) {
-            const auto lines = Label::wrap(r, fg, shown, std::max(0.0f, f.w - 8.0f), 1);
+        if (r.measure_text(fg, shown) > room) {
+            const auto lines = Label::wrap(r, fg, shown, room, 1);
             shown = lines.empty() ? std::string() : lines.front();
         }
         const float y = f.y + (f.h - r.line_height(fg)) * 0.5f + r.ascent(fg);
         if (hover_t_ > 0.01f) {
             const wnk::render::TextStyle sh{ui.theme().regular, sz,
                                             ui.fade(theme::Color::hex(0x000000FF).with_alpha(0.45f * hover_t_))};
-            r.draw_text(sh, {f.x, y + 2.0f}, shown);
+            r.draw_text(sh, {tx, y + 2.0f}, shown);
         }
-        r.draw_text(fg, {f.x, y}, shown);
+        r.draw_text(fg, {tx, y}, shown);
     }
 
  private:
     std::string text_;
     ClickHandler on_click_;
+    IconView *chev_shadow_ = nullptr;
+    IconView *chev_ = nullptr;
     float hover_t_ = 0.0f;
 };
 
@@ -521,6 +546,204 @@ class SearchSquirclePanel : public wnk::ui::Column {
 
 }  // namespace
 
+// ====================================================================================================
+// FilterDropdown: MorphDropdown specialization for Search Filters (replaces GlassDialog)
+// ====================================================================================================
+class FilterDropdown : public MorphDropdown {
+ public:
+    using ChangeFn = std::function<void(Ui &, const std::set<std::string> &)>;
+    using CloseFn = std::function<void(Ui &)>;
+
+    FilterDropdown(View &anchor, ChangeFn on_change, CloseFn on_close)
+        : MorphDropdown(anchor, 28.0f), on_change_(std::move(on_change)), on_close_(std::move(on_close)) {
+        reset_btn_ = &body().add<ResetIconButton>([this](Ui &u) {
+            selected_ = settings::default_chip_types();
+            sync_rows();
+            if (on_change_) on_change_(u, selected_);
+        });
+        reset_btn_->name = "search.filter.reset";
+        header_ = &body().add<FilterHeaderView>(*reset_btn_);
+        list_ = &body().add<ScrollList>(56.0f, 8.0f, 6.0f);
+        chev_up_ = &body().add<IconView>(icon_url("chevron-up"));
+        chev_up_->set_visible(false);
+        chev_down_ = &body().add<IconView>(icon_url("chevron-down"));
+        chev_down_->set_visible(false);
+        set_on_open_changed([this](bool open) {
+            if (!open && on_close_) {
+                if (Ui *u = ui()) on_close_(*u);
+            }
+        });
+    }
+
+    void open(Ui &ui, const std::vector<runtime::Provider> &providers, std::set<std::string> selected) {
+        selected_ = std::move(selected);
+        chips_.clear();
+        rows_.clear();
+        list_->clear_children();
+        View *first_sel = nullptr, *first_row = nullptr;
+        size_t first_sel_idx = 0;
+        for (const auto &chip : settings::type_chips()) {
+            if (!settings::chip_visible(chip, providers)) continue;
+            const size_t idx = chips_.size();
+            const bool on = settings::chip_selected(chip, selected_);
+            auto &r = list_->add<OptionRow>(chip.label, "", on, [this, chip, idx](Ui &u) {
+                selected_ = settings::toggle_chip(chip, selected_);
+                if (idx < rows_.size()) rows_[idx]->set_selected(settings::chip_selected(chip, selected_));
+                if (on_change_) on_change_(u, selected_);
+            });
+            r.set_pill_selected_style(true);
+            r.name = "chip." + chip.label;
+            chips_.push_back(chip);
+            rows_.push_back(&r);
+            if (!first_row) first_row = &r;
+            if (on && !first_sel) {
+                first_sel = &r;
+                first_sel_idx = idx;
+            }
+        }
+        list_->set_items_count(rows_.size());
+        if (first_sel) list_->request_initial_scroll(first_sel_idx);
+        open_morph(ui);
+        if (first_sel) ui.focus(first_sel);
+        else if (first_row) ui.focus(first_row);
+    }
+
+ protected:
+    wnk::Rect compute_target_rect() const override {
+        const wnk::Rect a = anchor().frame();
+        const float w = 400.0f;
+        const float rows_h = static_cast<float>(std::max<size_t>(1, rows_.size())) * 56.0f + 12.0f;
+        const float h = std::min(460.0f, 118.0f + rows_h);
+        const float x = std::max(theme::kSafeX, a.right() - w);
+        const float y = std::min(1080.0f - 40.0f - h, a.bottom() + 10.0f);
+        return {x, y, w, h};
+    }
+
+    void layout_body(Ui &ui, const wnk::Rect &tgt) override {
+        const float px = 24.0f, py = 20.0f;
+        const float x = tgt.x + px;
+        const float w = std::max(0.0f, tgt.w - px * 2.0f);
+        header_->layout(ui, {x, tgt.y + py, w, 70.0f});
+        const float ly = tgt.y + py + 78.0f;
+        const float lh = std::max(56.0f, tgt.bottom() - py - ly);
+        const wnk::Rect lr{x, ly, w, lh};
+        list_->layout(ui, lr);
+        const float csz = 20.0f;
+        chev_up_->layout(ui, {lr.cx() - csz * 0.5f, lr.y + 2.0f, csz, csz});
+        chev_down_->layout(ui, {lr.cx() - csz * 0.5f, lr.bottom() - 2.0f - csz, csz, csz});
+    }
+
+    void update_body(Ui &, float, float content_a) override {
+        const bool show = content_a > 0.05f;
+        chev_up_->set_visible(show && list_->can_scroll_up());
+        chev_down_->set_visible(show && list_->can_scroll_down());
+    }
+
+    bool on_wheel(Ui &ui, float notches) override {
+        if (!is_open()) return false;
+        return list_->handle_wheel(ui, notches);
+    }
+
+ private:
+    class ResetIconButton : public View {
+     public:
+        explicit ResetIconButton(ClickHandler on_click) : on_click_(std::move(on_click)) {
+            set_focusable(true);
+            set_focus_ring(false);
+            accessible_label = "Reset";
+            icon_ = &add<IconView>(icon_url("refresh"));
+        }
+
+     protected:
+        wnk::Size measure_content(Ui &, wnk::Size) override { return {44.0f, 44.0f}; }
+
+        bool on_action(Ui &ui, const wnk::input::ActionEvent &e) override {
+            if (e.action == wnk::input::Action::Confirm && e.phase == wnk::input::Phase::Press && on_click_) {
+                on_click_(ui);
+                return true;
+            }
+            return false;
+        }
+
+        void layout_content(Ui &ui, const wnk::Rect &c) override {
+            const float sz = 22.0f * (1.0f + 0.06f * hover_t_);
+            icon_->layout(ui, {c.cx() - sz * 0.5f, c.cy() - sz * 0.5f, sz, sz});
+        }
+
+        void update(Ui &ui, float dt) override {
+            View::update(ui, dt);
+            const float prev = hover_t_;
+            hover_t_ += ((ui.is_focused(this) ? 1.0f : 0.0f) - hover_t_) * std::min(1.0f, dt / 0.15f);
+            if (std::fabs(hover_t_ - prev) > 0.001f) layout_content(ui, frame());
+        }
+
+        void draw(Ui &ui) override {
+            auto &r = ui.renderer();
+            const wnk::Rect f = frame();
+            if (hover_t_ > 0.02f) {
+                r.fill_rect(f, ui.fade(theme::kSurfaceRaised.with_alpha(theme::kSurfaceRaised.a * hover_t_)),
+                            f.h * 0.5f);
+                const wnk::render::TextStyle sh{ui.theme().regular, 16.0f,
+                                                ui.fade(theme::Color::hex(0x00000080).with_alpha(0.55f * hover_t_))};
+                const wnk::render::TextStyle fg{ui.theme().regular, 16.0f, ui.fade(theme::kText.with_alpha(hover_t_))};
+                const float tw = r.measure_text(fg, "Reset");
+                const float tx = f.cx() - tw * 0.5f;
+                const float ty = f.bottom() + 2.0f + r.ascent(fg);
+                r.draw_text(sh, {tx, ty + 1.5f}, "Reset");
+                r.draw_text(fg, {tx, ty}, "Reset");
+            }
+        }
+
+     private:
+        ClickHandler on_click_;
+        IconView *icon_ = nullptr;
+        float hover_t_ = 0.0f;
+    };
+
+    class FilterHeaderView : public View {
+     public:
+        explicit FilterHeaderView(ResetIconButton &reset_btn) : reset_btn_(reset_btn) {}
+
+     protected:
+        void layout_content(Ui &ui, const wnk::Rect &c) override {
+            reset_btn_.layout(ui, {c.right() - 44.0f, c.y, 44.0f, 44.0f});
+        }
+
+        void draw(Ui &ui) override {
+            auto &r = ui.renderer();
+            const wnk::Rect f = frame();
+            const wnk::render::TextStyle tfg{ui.theme().bold, theme::kHeadline, ui.fade(theme::kText)};
+            const float ty = f.y + r.ascent(tfg);
+            r.draw_text(tfg, {f.x, ty}, "Filters");
+            const wnk::render::TextStyle sfg{ui.theme().regular, theme::kMicro,
+                                             ui.fade(theme::kText.with_alpha(0.80f))};
+            r.draw_text(sfg, {f.x, f.y + r.line_height(tfg) + 4.0f + r.ascent(sfg)},
+                        "Choose which media types are searched.");
+            r.fill_rect({f.x, f.bottom() - 1.0f, f.w, 1.0f}, ui.fade(theme::kText.with_alpha(0.45f)), 0.0f);
+        }
+
+     private:
+        ResetIconButton &reset_btn_;
+    };
+
+    void sync_rows() {
+        for (size_t i = 0; i < chips_.size() && i < rows_.size(); ++i) {
+            rows_[i]->set_selected(settings::chip_selected(chips_[i], selected_));
+        }
+    }
+
+    ChangeFn on_change_;
+    CloseFn on_close_;
+    ResetIconButton *reset_btn_ = nullptr;
+    FilterHeaderView *header_ = nullptr;
+    ScrollList *list_ = nullptr;
+    IconView *chev_up_ = nullptr;
+    IconView *chev_down_ = nullptr;
+    std::vector<settings::TypeChip> chips_;
+    std::vector<OptionRow *> rows_;
+    std::set<std::string> selected_;
+};
+
 SearchScreen::SearchScreen(app::Services &s, bool standalone) : Screen("Search"), s_(s), standalone_(standalone) {
     name = "search";
 
@@ -592,6 +815,17 @@ SearchScreen::SearchScreen(app::Services &s, bool standalone) : Screen("Search")
 
     top_bar_ = &add<TopBar>(*s_.router, app::Router::Tab::Search);
     top_bar_->follow(results_scroll_);
+
+    filter_dropdown_ = &add<FilterDropdown>(
+        *filter_btn_,
+        [this](Ui &, const std::set<std::string> &types) {
+            settings::put_set(*s_.settings, settings::kSearchTypes, types);
+            refresh_filter_badge();
+        },
+        [this](Ui &u) {
+            refresh_filter_badge();
+            if (!query_.empty()) search(u, query_);
+        });
 
     plugins_sub_ = s_.plugins_changed.subscribe([this] { refresh_filter_badge(); });
     profile_sub_ = s_.profile_changed.subscribe([this] {
@@ -765,32 +999,14 @@ void SearchScreen::refresh_filter_badge() {
 }
 
 void SearchScreen::open_filter_popup(Ui &ui) {
-    static constexpr float kPanel = 960.0f;
-    auto d = std::make_unique<GlassDialog>("Filters", "Choose which media types are searched.");
-    d->set_panel_width(kPanel);
-    d->body().add<Label>("Types", TextRole::Small).set_color(theme::kTextSecondary);
-    auto &chips = d->body().add<TypeChips>(0, [this](Ui &u, const std::set<std::string> &types) {
-        settings::put_set(*s_.settings, settings::kSearchTypes, types);
-        refresh_filter_badge();
-        if (!query_.empty()) search(u, query_);
-    });
-    chips.set_outline_style(true);
-    chips.set_width(Dim::fixed(GlassDialog::content_width(kPanel)));
+    if (!filter_dropdown_) return;
+    if (filter_dropdown_->is_open()) {
+        filter_dropdown_->close_morph(ui);
+        return;
+    }
     const auto valid = settings::preferred_providers(s_.plugins->providers(), settings::read_filters(*s_.settings), false);
-    chips.set(valid, settings::get_set(*s_.settings, settings::kSearchTypes, settings::default_chip_types()));
-
-    d->add_outline_button("Reset", [this, &chips](Ui &u) {
-        const auto defaults = settings::default_chip_types();
-        settings::put_set(*s_.settings, settings::kSearchTypes, defaults);
-        refresh_filter_badge();
-        if (!query_.empty()) search(u, query_);
-    }, false);
-    auto &close_btn = d->add_outline_button("Close", {}, false);
-    d->on_dismiss = [this](Ui &u) {
-        if (filter_btn_) u.focus(filter_btn_);
-    };
-    ui.show_dialog(std::move(d));
-    ui.focus(&close_btn);
+    filter_dropdown_->open(ui, valid,
+                           settings::get_set(*s_.settings, settings::kSearchTypes, settings::default_chip_types()));
 }
 
 void SearchScreen::text_changed(Ui &ui, const std::string &text) {

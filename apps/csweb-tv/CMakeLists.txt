@@ -13,7 +13,7 @@ if (CSWEB_LEGACY)
     set(CSWEB_APP_ID org.csweb.tv.legacy)
     set(CSWEB_TITLE "CSWeb TV Legacy")
 endif ()
-set(CSWEB_VERSION 0.1.4 CACHE STRING "App version, three integers (the release workflow sets it)")
+set(CSWEB_VERSION 0.10.1 CACHE STRING "App version, three integers (the release workflow sets it)")
 get_filename_component(_csweb_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 
 # The kit remains pinned and unmodified. Its SDL source build gets this third-party guard, after the
@@ -206,6 +206,7 @@ add_executable(csweb-tv
         src/ui/widgets/glow_controls.cpp
         src/ui/widgets/hero_backdrop_service.cpp
         src/ui/widgets/icons.cpp
+        src/ui/widgets/ios_toggle.cpp
         src/ui/widgets/morph_dropdown.cpp
         src/ui/widgets/nav_bar.cpp
         src/ui/widgets/pill_button.cpp

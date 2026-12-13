@@ -65,8 +65,6 @@ void MorphDropdown::ScrollList::on_descendant_focused(Ui &ui, View *child, View 
     for (size_t i = 0; i < ch.size(); ++i) {
         if (ch[i].get() == child) {
             ensure_index_visible(i, false);
-            WNK_LOGI("csweb", "ScrollList focus idx=%zu target=%.1f max=%.1f vh=%.1f", i, scroll_target_, max_scroll(),
-                     viewport_h());
             break;
         }
     }
@@ -102,10 +100,7 @@ bool MorphDropdown::ScrollList::on_action(Ui &ui, const wnk::input::ActionEvent 
 }
 
 bool MorphDropdown::ScrollList::on_wheel(Ui &, float notches) {
-    const float prev = scroll_target_;
     set_scroll_target(scroll_target_ - notches * row_height_, true);
-    WNK_LOGI("csweb", "ScrollList wheel notches=%.2f prev=%.1f target=%.1f max=%.1f vh=%.1f count=%zu", notches, prev,
-             scroll_target_, max_scroll(), viewport_h(), item_count_);
     return true;
 }
 
@@ -144,7 +139,8 @@ bool MorphDropdown::OptionRow::on_action(Ui &ui, const wnk::input::ActionEvent &
 
 void MorphDropdown::OptionRow::layout_content(Ui &ui, const wnk::Rect &c) {
     const float csz = 16.0f;
-    const float cx = c.x + 12.0f + 4.0f * hover_t_;
+    const float base_cx = pill_selected_ ? (c.x + 18.0f) : (c.x + 12.0f);
+    const float cx = base_cx + 4.0f * hover_t_;
     const float cy = c.y + (c.h - csz) * 0.5f;
     chev_shadow_->layout(ui, {cx, cy + 1.5f, csz, csz});
     chev_->layout(ui, {cx, cy, csz, csz});
@@ -170,11 +166,17 @@ void MorphDropdown::OptionRow::draw(Ui &ui) {
     auto &r = ui.renderer();
     const wnk::Rect f = frame();
     if (selected_) {
-        r.fill_rect(f, ui.fade(theme::kSurfaceRaised), 16.0f);
+        if (pill_selected_) {
+            const wnk::Rect pr{f.x + 6.0f, f.y + 4.0f, std::max(0.0f, f.w - 12.0f), std::max(0.0f, f.h - 8.0f)};
+            r.fill_rect(pr, ui.fade(theme::kSurfaceRaised), pr.h * 0.5f);
+        } else {
+            r.fill_rect(f, ui.fade(theme::kSurfaceRaised), 16.0f);
+        }
     }
     const float scale = 1.0f + 0.03f * hover_t_;
     const float sz = theme::kLabel * scale;
-    const float x = f.x + (has_icon_ ? 52.0f : 18.0f) + 20.0f * hover_t_;
+    const float base_x = has_icon_ ? 52.0f : (pill_selected_ ? 24.0f : 18.0f);
+    const float x = f.x + base_x + 20.0f * hover_t_;
     const float room = std::max(0.0f, f.right() - 14.0f - x);
     const wnk::render::TextStyle fg{
         ui.theme().bold, sz, ui.fade(theme::kText.with_alpha(selected_ || hover_t_ > 0.1f ? 1.0f : 0.92f))};
@@ -223,7 +225,7 @@ class MorphDropdown::BodyView : public View {
 
 // ---- MorphDropdown ---------------------------------------------------------------------------------
 
-MorphDropdown::MorphDropdown(View &anchor, float corner_radius) : anchor_(anchor), corner_radius_(corner_radius) {
+MorphDropdown::MorphDropdown(View &anchor, float corner_radius) : anchor_(&anchor), corner_radius_(corner_radius) {
     set_focus_scope(true, true);
     set_visible(false);
     backdrop_ = &add<BackdropView>([this](Ui &u) { close_morph(u); });
@@ -246,7 +248,7 @@ void MorphDropdown::close_morph(Ui &ui) {
     target_open_ = false;
     settled_ = false;
     blur_fade_t_ = 0.0f;
-    ui.focus(&anchor_);
+    if (anchor_) ui.focus(anchor_);
     if (on_open_changed_) on_open_changed_(false);
 }
 
@@ -299,7 +301,7 @@ void MorphDropdown::update(Ui &ui, float dt) {
 
 void MorphDropdown::draw(Ui &ui) {
     if (!visible()) return;
-    const wnk::Rect a = anchor_.frame();
+    const wnk::Rect a = anchor_ ? anchor_->screen_rect() : wnk::Rect{};
     const wnk::Rect b = compute_target_rect();
     const float eased = search_tokens::ease_tab_transition(anim_t_);
     const wnk::Rect r = lerp_rect(a, b, eased);
