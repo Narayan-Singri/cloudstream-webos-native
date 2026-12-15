@@ -140,6 +140,22 @@ Details parse_details(const json &e) {
     return d;
 }
 
+bool Details::is_movie(const std::string &fallback_type) const {
+    const std::string &t = !type.empty() ? type : fallback_type;
+    if (t == "Movie" || t == "AnimeMovie" || t == "Live") return true;
+    if (t == "TvSeries" || t == "Anime" || t == "OVA" || t == "Cartoon" || t == "AsianDrama") return false;
+    // Type is missing or ambiguous ("Others", "Documentary", etc.): fall back to episode/season heuristic.
+    if (episodes.empty()) return true;
+    if (episodes.size() == 1 && seasons.empty() && episodes[0].season <= 1) return true;
+    return false;
+}
+
+std::string Details::movie_data() const {
+    if (!data_url.empty()) return data_url;
+    if (!episodes.empty()) return episodes.front().data;
+    return {};
+}
+
 std::string unescape_url(const std::string &url) {
     if (url.find('\\') == std::string::npos) return url;
     auto hex = [](char c) -> int {

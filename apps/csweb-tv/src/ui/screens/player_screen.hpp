@@ -55,6 +55,7 @@ class PlayerScreen : public wnk::ui::Screen {
     enum class AspectMode { Original, Fill };
 
     void load_links();
+    void try_youtube_trailer_fallback(const std::string &yt_id, size_t instance_idx = 0);
     void links_changed();
     void start_best(wnk::ui::Ui &ui);
     void play_link(wnk::ui::Ui &ui, size_t index);
@@ -129,10 +130,11 @@ class PlayerScreen : public wnk::ui::Screen {
     AspectMode aspect_mode_ = AspectMode::Original;
     int stream_w_ = 0, stream_h_ = 0;
 
-    // Loading overlay
-    wnk::ui::View *loading_view_ = nullptr;
+    // Inline link-loading state (centered spinner + Skip loading pill inside the player)
+    wnk::ui::Column *skip_box_ = nullptr;
     wnk::ui::Label *loading_text_ = nullptr;
     PillButton *skip_ = nullptr;
+    wnk::ui::Label *skip_caption_ = nullptr;
 
     // Subtitles & shared frost scrim
     wnk::media::SubtitleView *subs_view_ = nullptr;

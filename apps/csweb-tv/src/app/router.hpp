@@ -35,6 +35,7 @@ struct PlayTarget {
     std::string poster_url;
     std::string details_url;  // the LoadResponse url, the key for resume and history
     int season = 0, episode = 0;
+    bool is_trailer = false;
 };
 
 class Router {

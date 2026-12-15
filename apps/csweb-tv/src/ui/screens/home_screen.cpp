@@ -179,12 +179,14 @@ class HeroBackdropLayer : public View {
                 in_blur_img_ = c.blur;
                 in_dirty_ = true;
                 in_ready_ = true;
+                max_frame_ms_ = 0.0f;
                 cf_t_ = (!animate || out_tex_ == wnk::render::kNoTexture) ? 1.0f : 0.0f;
             },
             on_failed_);
     }
 
     void set_blur_progress(float p) { p_ = std::isfinite(p) ? std::clamp(p, 0.0f, 1.0f) : 0.0f; }
+    void set_slide_dir(int dir) { slide_dir_ = (dir < 0) ? -1 : 1; }
     bool is_settled() const { return HeroBackdropService::shared().is_settled(); }
 
  protected:
@@ -192,7 +194,11 @@ class HeroBackdropLayer : public View {
         HeroBackdropService::shared().tick(ui.now_ms());
         if (!in_ready_ || in_dirty_ || in_tex_ == wnk::render::kNoTexture) return;
         if (cf_t_ < 1.0f) {
+            max_frame_ms_ = std::max(max_frame_ms_, dt * 1000.0f);
             cf_t_ = std::min(1.0f, cf_t_ + dt / home_tokens::kHeroBackdropCrossfadeSec);
+            if (cf_t_ >= 1.0f) {
+                WNK_LOGD(kCat, "hero banner transition finished: max_frame_ms=%.2f", max_frame_ms_);
+            }
         }
         if (cf_t_ >= 1.0f) {
             if (renderer_ != nullptr) {
@@ -264,14 +270,23 @@ class HeroBackdropLayer : public View {
             }
         }
 
-        const float cf = (in_ready_ && in_tex_ != wnk::render::kNoTexture) ? smoothstep01(0.0f, 1.0f, cf_t_) : 0.0f;
+        const float raw_cf = (in_ready_ && in_tex_ != wnk::render::kNoTexture) ? std::clamp(cf_t_, 0.0f, 1.0f) : 0.0f;
+        const float inv = 1.0f - raw_cf;
+        const float slide_e = 1.0f - inv * inv * inv * inv;  // quartic-out ~520ms (cubic-bezier(0.16, 1, 0.3, 1) feel)
+        const float cf = slide_e;
+        const float dir = static_cast<float>(slide_dir_);
+        const float slide_px = f.w * 0.18f;
         if (out_tex_ == wnk::render::kNoTexture) {
             r.fill_rect(f, ui.fade(theme::kBackground));
+        } else if (in_ready_ && in_tex_ != wnk::render::kNoTexture) {
+            const wnk::Rect out_dst{f.x - dir * slide_px * slide_e, f.y, f.w, f.h};
+            draw_cover(r, out_tex_, out_w_, out_h_, out_dst, ui.alpha() * (1.0f - raw_cf));
         } else {
             draw_cover(r, out_tex_, out_w_, out_h_, f, ui.alpha());
         }
         if (in_ready_ && in_tex_ != wnk::render::kNoTexture) {
-            draw_cover(r, in_tex_, in_w_, in_h_, f, ui.alpha() * cf);
+            const wnk::Rect in_dst{f.x + dir * slide_px * (1.0f - slide_e), f.y, f.w, f.h};
+            draw_cover(r, in_tex_, in_w_, in_h_, in_dst, ui.alpha() * raw_cf);
         }
 
         if (p_ <= 0.001f && HeroBackdropService::shared().is_settled() &&
@@ -314,6 +329,7 @@ class HeroBackdropLayer : public View {
     int out_w_ = 0, out_h_ = 0, in_w_ = 0, in_h_ = 0;
     bool in_ready_ = false, in_dirty_ = false, invariant_warned_ = false;
     float cf_t_ = 1.0f;
+    float max_frame_ms_ = 0.0f;
 
     wnk::render::Renderer *renderer_ = nullptr;
     wnk::render::TextureId out_tex_ = wnk::render::kNoTexture;
@@ -321,6 +337,7 @@ class HeroBackdropLayer : public View {
     wnk::render::TextureId out_blur_tex_ = wnk::render::kNoTexture;
     wnk::render::TextureId in_blur_tex_ = wnk::render::kNoTexture;
     float p_ = 0.0f;
+    int slide_dir_ = 1;
 };
 
 // ====================================================================================================
@@ -636,6 +653,12 @@ HomeScreen::HomeScreen(app::Services &s) : Screen("Home"), s_(s) {
     hero_->set_align(Align::Start, Align::End);
     hero_->set_justify(Align::End);
     hero_->set_visible(false);
+
+    hero_logo_ = &hero_->add<ImageView>();
+    hero_logo_->set_fit(ImageFit::Contain);
+    hero_logo_->set_width(Dim::fixed(440.0f));
+    hero_logo_->set_height(Dim::fixed(110.0f));
+    hero_logo_->set_visible(false);
 
     hero_title_ = &hero_->add<Label>("", TextRole::Title);
     hero_title_->set_font_size(theme::kHero).set_bold(true).set_color(home_tokens::kWhite).set_max_lines(2);
@@ -1186,11 +1209,24 @@ void HomeScreen::update(Ui &ui, float dt) {
         last_source_window_h_ = hero_next_->frame().bottom() - provider_button_->frame().y;
     }
 
+    if (hero_logo_ && !hero_logo_->url().empty() && hero_logo_->state() == ImageView::State::Ready &&
+        !hero_logo_->visible()) {
+        hero_logo_->set_visible(true);
+        hero_title_->set_visible(false);
+    }
+
     const bool source_open = source_dropdown_ && source_dropdown_->is_open();
+    View *nav_top = s_.router->nav().top();
+    const bool on_top = (nav_top == this) || (nav_top != nullptr && nav_top->is_ancestor_of(this));
     const bool hero_active = hero_ready_ && hero_pool_.size() > 1 && scroll_p_ <= 0.01f &&
-                             s_.router->nav().top() == this && ui.top_dialog() == nullptr && !source_open && shown_;
+                             on_top && ui.top_dialog() == nullptr && !source_open && shown_;
     if (hero_active) {
         hero_idle_ms_ += static_cast<double>(dt) * 1000.0;
+        if (!preloaded_next_ &&
+            hero_idle_ms_ >= home_tokens::HERO_AUTO_ADVANCE_MS - home_tokens::HERO_PRELOAD_LEAD_MS) {
+            preloaded_next_ = true;
+            prefetch_neighbors();
+        }
         if (hero_idle_ms_ >= home_tokens::HERO_AUTO_ADVANCE_MS) {
             advance_hero(1);
         }
@@ -1325,6 +1361,9 @@ void HomeScreen::pick_hero() {
 void HomeScreen::advance_hero(int delta) {
     if (hero_pool_.size() <= 1) return;
     hero_idle_ms_ = 0.0;
+    preloaded_next_ = false;
+    slide_dir_ = (delta < 0) ? -1 : 1;
+    if (backdrop_) backdrop_->set_slide_dir(slide_dir_);
     const size_t n = hero_pool_.size();
     hero_index_ = (hero_index_ + n + static_cast<size_t>(delta % static_cast<int>(n))) % n;
     load_hero_at(hero_index_);
@@ -1425,6 +1464,32 @@ void HomeScreen::set_banner(bool shown) {
 
 void HomeScreen::apply_hero_details(const runtime::Details &d) {
     hero_title_->set_text(d.name);
+    hero_title_->set_visible(true);
+    ++hero_logo_token_;
+    if (hero_logo_ticket_ != 0 && glass::images()) {
+        glass::images()->cancel(hero_logo_ticket_);
+        hero_logo_ticket_ = 0;
+    }
+    if (hero_logo_) {
+        hero_logo_->set_visible(false);
+        if (!d.logo_url.empty() && d.logo_url != "null" && glass::images()) {
+            const uint64_t tok = hero_logo_token_;
+            const std::string lurl = d.logo_url;
+            hero_logo_url_ = lurl;
+            hero_logo_ticket_ = glass::images()->request({lurl, 480, 120}, life_.weak(),
+                                                          [this, tok, lurl](wnk::image::ImageResult r) {
+                                                              hero_logo_ticket_ = 0;
+                                                              if (tok != hero_logo_token_ || lurl != hero_logo_url_) return;
+                                                              if (r.error != wnk::image::ImageError::None || !r.image) return;
+                                                              hero_logo_->set_url(lurl);
+                                                              hero_logo_->set_visible(true);
+                                                              hero_title_->set_visible(false);
+                                                          });
+        } else {
+            hero_logo_url_.clear();
+            hero_logo_->set_url("");
+        }
+    }
     std::string meta;
     auto add = [&meta](const std::string &s) {
         if (s.empty()) return;

@@ -304,24 +304,34 @@ PlayerScreen::PlayerScreen(app::Services &s, app::PlayTarget target)
     // 7. Frosted center loading/buffering spinner (no background container, replaces center buttons while busy)
     spinner_ = &add<FrostedSpinner>(92.0f);
     spinner_->set_align(Align::Center, Align::Center);
-    spinner_->set_visible(false);
+    spinner_->set_visible(true);
 
-    // 8. Loading overlay (preserving existing link-loading screen)
-    auto &loading = add<Column>(26);
-    loading_view_ = &loading;
-    loading.set_width(Dim::fill()).set_height(Dim::fill());
-    loading.set_background(theme::kBackground);
-    loading.set_padding({player_tokens::kSafeX, 360, player_tokens::kSafeX, 80});
-    auto &lt = loading.add<Label>(target_.title, TextRole::Title);
-    lt.set_font_size(theme::kDisplay).set_bold(true).set_max_lines(2);
-    loading.add<Label>(target_.subtitle).set_color(theme::kTextSecondary);
-    loading_text_ = &loading.add<Label>("Loading links…");
-    loading_text_->set_muted(true).set_max_lines(3);
-    auto &lrow = loading.add<wnk::ui::Row>(18);
-    lrow.add<Spinner>(56);
-    skip_ = &lrow.add<PillButton>("Skip loading", "skip", PillButton::Style::Primary, [this](Ui &ui) { start_best(ui); }, 64);
+    // 8. Inline "Skip loading (N)" pill + status/error message below the centered spinner
+    skip_box_ = &add<Column>(10);
+    skip_box_->set_align(Align::Center, Align::Center);
+    skip_box_->set_padding({0, 220, 0, 0});
+    skip_ = &skip_box_->add<PillButton>("Skip loading", "skip", PillButton::Style::Glass,
+                                        [this](Ui &ui) { start_best(ui); }, 58);
+    skip_->set_frosted(true);
     skip_->name = "player.skip";
     skip_->set_visible(false);
+    skip_caption_ = &skip_box_->add<Label>("", TextRole::Small);
+    skip_caption_->set_color(player_tokens::kWhiteMuted);
+    skip_caption_->set_align(Align::Center, Align::Start);
+    skip_caption_->set_visible(false);
+    loading_text_ = &skip_box_->add<Label>("", TextRole::Body);
+    loading_text_->set_color(player_tokens::kWhiteSoft).set_max_lines(3);
+    loading_text_->set_align(Align::Center, Align::Start);
+    loading_text_->set_visible(false);
+
+    // While loading links before playback starts, show only Back + Title block in HUD
+    restart_btn_->set_visible(false);
+    center_row_->set_visible(false);
+    timeline_->set_visible(false);
+    buttons_row_->set_visible(false);
+    hud_->set_visible(true);
+    hud_alpha_.value = 1.0f;
+    hud_alpha_.target = 1.0f;
 }
 
 PlayerScreen::~PlayerScreen() {
@@ -376,7 +386,59 @@ bool PlayerScreen::on_back(Ui &ui) {
     return false;
 }
 
+namespace {
+const char *const kTrailerFallbackHosts[] = {
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi.adminforge.de",
+    "https://inv.nadeko.net",
+    "https://iv.datura.network",
+};
+
+bool is_direct_video_url(const std::string &u) {
+    auto ci_find = [&](const char *needle) {
+        std::string low = u;
+        for (char &c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return low.find(needle) != std::string::npos;
+    };
+    return ci_find(".mp4") || ci_find(".m3u8") || ci_find(".webm") || ci_find(".mkv");
+}
+
+std::string extract_youtube_id(const std::string &u) {
+    auto pos = u.find("youtu.be/");
+    if (pos != std::string::npos) {
+        std::string id = u.substr(pos + 9);
+        auto end = id.find_first_of("?&#/");
+        return end == std::string::npos ? id : id.substr(0, end);
+    }
+    pos = u.find("v=");
+    if (pos != std::string::npos && (u.find("youtube.com") != std::string::npos || u.find("youtube-nocookie.com") != std::string::npos)) {
+        std::string id = u.substr(pos + 2);
+        auto end = id.find_first_of("&#/");
+        return end == std::string::npos ? id : id.substr(0, end);
+    }
+    pos = u.find("/embed/");
+    if (pos != std::string::npos) {
+        std::string id = u.substr(pos + 7);
+        auto end = id.find_first_of("?&#/");
+        return end == std::string::npos ? id : id.substr(0, end);
+    }
+    return {};
+}
+}  // namespace
+
 void PlayerScreen::load_links() {
+    if (target_.is_trailer && is_direct_video_url(target_.data)) {
+        runtime::Link l;
+        l.name = "Trailer";
+        l.source = target_.provider;
+        l.url = target_.data;
+        l.link_type = (target_.data.find(".m3u8") != std::string::npos) ? "M3U8" : "VIDEO";
+        l.quality = 720;
+        links_.push_back(std::move(l));
+        loading_ = false;
+        if (Ui *u = this->ui()) start_best(*u);
+        return;
+    }
     loading_ = true;
     request_ = s_.runtime->request(
         {{"op", "links"}, {"provider", target_.provider}, {"url", target_.data}, {"withHeaders", true}},
@@ -400,10 +462,97 @@ void PlayerScreen::load_links() {
             WNK_LOGI(kCat, "links loaded: %zu links, %zu subtitles%s%s", links_.size(), subtitles_.size(),
                      ok ? "" : ", error: ", error.c_str());
             if (Ui *u = this->ui()) {
-                if (!ok && !error.empty() && error != "Cancelled") u->toast(error, 4000);
-                if (!started_) start_best(*u);
+                if (!started_) {
+                    bool any_playable = false;
+                    for (const auto &l : links_) {
+                        if (player::playable(l)) {
+                            any_playable = true;
+                            break;
+                        }
+                    }
+                    if (!any_playable && target_.is_trailer) {
+                        const std::string yt = extract_youtube_id(target_.data);
+                        if (!yt.empty()) {
+                            loading_ = true;
+                            try_youtube_trailer_fallback(yt, 0);
+                            return;
+                        }
+                        no_links("Trailer unavailable", false);
+                        return;
+                    }
+                    if (!ok && !error.empty() && error != "Cancelled") u->toast(error, 4000);
+                    start_best(*u);
+                }
             }
         }));
+}
+
+void PlayerScreen::try_youtube_trailer_fallback(const std::string &yt_id, size_t instance_idx) {
+    constexpr size_t n_hosts = sizeof(kTrailerFallbackHosts) / sizeof(kTrailerFallbackHosts[0]);
+    if (instance_idx >= n_hosts) {
+        loading_ = false;
+        no_links("Trailer unavailable", false);
+        return;
+    }
+    const std::string base = kTrailerFallbackHosts[instance_idx];
+    const bool is_piped = (base.find("piped") != std::string::npos);
+    const std::string api_url = is_piped ? (base + "/streams/" + yt_id) : (base + "/api/v1/videos/" + yt_id);
+    WNK_LOGI(kCat, "trailer fallback [%zu] %s", instance_idx, api_url.c_str());
+    wnk::net::HttpRequest req;
+    req.url = api_url;
+    req.timeout_ms = 6000;
+    auto http = s_.ctx->http();
+    wnk::async::run_then_post<wnk::net::HttpResponse>(
+        s_.ctx->pool(), s_.ctx->dispatcher(), life_.weak(), {},
+        [http, req](const wnk::async::CancellationToken &tok) { return http->perform(req, tok); },
+        [this, yt_id, instance_idx, is_piped](wnk::net::HttpResponse res) {
+        if (res.status >= 200 && res.status < 300 && !res.body.empty()) {
+            try {
+                const auto j = nlohmann::json::parse(res.body);
+                std::string stream_url;
+                std::string ltype = "VIDEO";
+                int qual = 720;
+                if (is_piped) {
+                    if (j.contains("hls") && j["hls"].is_string() && !j["hls"].get<std::string>().empty()) {
+                        stream_url = j["hls"].get<std::string>();
+                        ltype = "M3U8";
+                    } else if (j.contains("videoStreams") && j["videoStreams"].is_array()) {
+                        for (const auto &vs : j["videoStreams"]) {
+                            if (vs.value("videoOnly", true)) continue;
+                            const std::string u = vs.value("url", "");
+                            if (!u.empty()) {
+                                stream_url = u;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    if (j.contains("formatStreams") && j["formatStreams"].is_array()) {
+                        for (const auto &fs : j["formatStreams"]) {
+                            const std::string u = fs.value("url", "");
+                            if (!u.empty()) {
+                                stream_url = u;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!stream_url.empty()) {
+                    runtime::Link l;
+                    l.name = "Trailer";
+                    l.source = is_piped ? "Piped" : "Invidious";
+                    l.url = std::move(stream_url);
+                    l.link_type = ltype;
+                    l.quality = qual;
+                    links_.push_back(std::move(l));
+                    loading_ = false;
+                    if (Ui *u = this->ui()) start_best(*u);
+                    return;
+                }
+            } catch (...) {}
+        }
+        try_youtube_trailer_fallback(yt_id, instance_idx + 1);
+    });
 }
 
 void PlayerScreen::links_changed() {
@@ -415,12 +564,13 @@ void PlayerScreen::links_changed() {
         ++usable;
         if (player::link_priority(l, prefs) >= player::kAutoSkipPriority) auto_skip = true;
     }
-    loading_text_->set_text(links_.empty() ? "Loading links…" : "Loading links… " + std::to_string(links_.size()) + " found");
     update_right_buttons_visibility();
-    if (usable > 0) {
+    if (!started_ && usable > 0) {
         const bool was_hidden = !skip_->visible();
         skip_->set_text("Skip loading (" + std::to_string(usable) + ")");
         skip_->set_visible(true);
+        skip_caption_->set_text(std::to_string(usable) + (usable == 1 ? " link loaded" : " links loaded"));
+        skip_caption_->set_visible(true);
         if (was_hidden) {
             if (Ui *u = this->ui()) u->focus(skip_);
         }
@@ -444,14 +594,20 @@ void PlayerScreen::start_best(Ui &ui) {
 
 void PlayerScreen::no_links(const std::string &why, bool link_hints) {
     stop_playback();
-    loading_view_->set_visible(true);
+    spinner_->set_visible(false);
     skip_->set_visible(false);
+    skip_caption_->set_visible(false);
+    skip_box_->set_visible(true);
+    loading_text_->set_visible(true);
     if (!link_hints) {
         loading_text_->set_text(why + ".");
     } else {
         loading_text_->set_text(why + (load_error_.empty() ? std::string() : " (" + load_error_ + ")") + ".");
     }
-    if (Ui *u = this->ui()) u->set_clear_color(std::nullopt);
+    if (Ui *u = this->ui()) {
+        u->set_clear_color(std::nullopt);
+        if (back_btn_) u->focus(back_btn_);
+    }
 }
 
 void PlayerScreen::stop_playback() {
@@ -487,7 +643,10 @@ void PlayerScreen::play_link(Ui &ui, size_t index) {
 void PlayerScreen::begin_torrent(Ui &ui, size_t index) {
     const runtime::Link &link = links_[index];
     WNK_LOGI(kCat, "playing link %zu: %s (torrent)", index, link.name.c_str());
-    loading_view_->set_visible(true);
+    spinner_->set_visible(true);
+    skip_->set_visible(false);
+    skip_caption_->set_visible(false);
+    loading_text_->set_visible(true);
     loading_text_->set_text("Starting the torrent…");
     hud_->set_visible(true);
     source_->set_text(link_label(link));
@@ -547,7 +706,10 @@ void PlayerScreen::start_link(Ui &ui, const runtime::Link &link) {
         open_link(ui, link, ready, country);
         return;
     }
-    loading_view_->set_visible(true);
+    spinner_->set_visible(true);
+    skip_->set_visible(false);
+    skip_caption_->set_visible(false);
+    loading_text_->set_visible(true);
     loading_text_->set_text("Finding a proxy…");
     hud_->set_visible(true);
     source_->set_text(link_label(link));
@@ -581,7 +743,14 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
     WNK_LOGI(kCat, "playing link %zu: %s %s (%s)", current_, link.name.c_str(), runtime::quality_label(link.quality).c_str(),
              player::is_adaptive(link) ? "adaptive" : "ffmpeg");
     tracks_.clear();
-    loading_view_->set_visible(false);
+    skip_->set_visible(false);
+    skip_caption_->set_visible(false);
+    loading_text_->set_visible(false);
+    skip_box_->set_visible(false);
+    restart_btn_->set_visible(true);
+    timeline_->set_visible(true);
+    buttons_row_->set_visible(true);
+    center_row_->set_visible(true);
     hud_->set_visible(true);
     hud_alpha_.value = 1.0f;
     hud_alpha_.target = 1.0f;
@@ -1000,7 +1169,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     shared_scrim_->set_visible(scrim_alpha_.value > 0.01f);
 
     // Skip Intro & Next Episode pills (work in minimal mode even when HUD is hidden)
-    const bool in_intro = intro_start_us_ >= 0 && intro_end_us_ > intro_start_us_ &&
+    const bool in_intro = !target_.is_trailer && intro_start_us_ >= 0 && intro_end_us_ > intro_start_us_ &&
                           position_us_ >= intro_start_us_ && position_us_ < intro_end_us_ &&
                           !skip_intro_pill_->cancelled();
     if (in_intro && !skip_intro_pill_->active()) skip_intro_pill_->start(ui.now_ms());
@@ -1240,6 +1409,7 @@ void PlayerScreen::open_audio(Ui &ui) {
 }
 
 void PlayerScreen::save_position() {
+    if (target_.is_trailer) return;
     if (!started_ || position_us_ == kNoTime || duration_us_ == kNoTime || duration_us_ <= 0 || position_us_ < 0) return;
     if (target_.show.url.empty()) return;
     library::EpisodeRef cur{target_.data, target_.subtitle, target_.season, target_.episode};

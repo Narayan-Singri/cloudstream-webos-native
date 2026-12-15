@@ -67,15 +67,14 @@ void EdgeScrollRail::draw_over(Ui &ui) {
     if (hover_side_ == 0) return;
     const wnk::Rect f = frame();
     auto &r = ui.renderer();
-    const float btn = 52.0f;
-    const float x = (hover_side_ < 0) ? (f.x + 20.0f) : (f.x + f.w - 20.0f - btn);
-    const float y = f.y + (f.h - btn) * 0.5f - 24.0f;
-    r.fill_rect({x, y, btn, btn}, ui.fade(theme::Color::hex(0xD8DCE244)), btn * 0.5f);
-    r.stroke_rect({x, y, btn, btn}, ui.fade(theme::Color::hex(0xFFFFFF66)), 1.5f, btn * 0.5f);
-    const wnk::render::TextStyle ts{ui.theme().bold, 26.0f, ui.fade(home_tokens::kWhite)};
+    const wnk::render::TextStyle ts{ui.theme().bold, 44.0f, ui.fade(home_tokens::kWhite)};
+    const wnk::render::TextStyle sh{ui.theme().bold, 44.0f, ui.fade(theme::Color::hex(0x00000099))};
     const char *glyph = (hover_side_ < 0) ? "<" : ">";
     const float gw = r.measure_text(ts, glyph);
-    r.draw_text(ts, {x + (btn - gw) * 0.5f, y + (btn - r.line_height(ts)) * 0.5f + r.ascent(ts)}, glyph);
+    const float x = (hover_side_ < 0) ? (f.x + 22.0f) : (f.x + f.w - 22.0f - gw);
+    const float y = f.y + (f.h - r.line_height(ts)) * 0.5f + r.ascent(ts);
+    r.draw_text(sh, {x + 1.5f, y + 2.0f}, glyph);
+    r.draw_text(ts, {x, y}, glyph);
 }
 
 } // namespace csweb::ui

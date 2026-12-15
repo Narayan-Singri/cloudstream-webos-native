@@ -57,7 +57,11 @@ struct Details {
     std::vector<Season> seasons;
     std::vector<Episode> episodes;
     // Movies (and other single-item types) carry the data for loadLinks themselves.
-    bool is_episodic() const { return !episodes.empty() || data_url.empty(); }
+    // Some plugins (e.g. CNC verse / NetMirror) wrap movies as 1-episode responses with type="Movie";
+    // check the plugin's type first, then fall back to a 1-episode/no-multi-season heuristic.
+    bool is_movie(const std::string &fallback_type = {}) const;
+    std::string movie_data() const;
+    bool is_episodic() const { return !is_movie(); }
 };
 
 // ExtractorLink.audioTracks entry (AudioFile): an audio stream played together with the link's video.

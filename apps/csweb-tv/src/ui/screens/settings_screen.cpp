@@ -771,6 +771,41 @@ class SettingsPickerDropdown : public MorphDropdown {
         else if (first_row) ui.focus(first_row);
     }
 
+    void open_single(Ui &ui, SettingsPillRow &pill, std::string title, std::string subtitle,
+                     std::vector<std::string> items, size_t selected_idx,
+                     std::function<void(Ui &, size_t)> on_pick) {
+        if (is_open() && active_pill_ == &pill) {
+            close_morph(ui);
+            return;
+        }
+        if (is_open()) close_morph(ui);
+        active_pill_ = &pill;
+        active_pill_->set_keep_focused_look(true);
+        set_anchor(&pill);
+        header_->set(std::move(title), std::move(subtitle));
+        selected_.clear();
+        on_apply_ = nullptr;
+        rows_.clear();
+        list_->clear_children();
+        View *first_sel = nullptr, *first_row = nullptr;
+        for (size_t i = 0; i < items.size(); ++i) {
+            const bool on = (i == selected_idx);
+            auto &r = list_->add<OptionRow>(items[i], on ? "check" : "", on, [this, i, on_pick](Ui &u) {
+                close_morph(u);
+                if (on_pick) on_pick(u, i);
+            });
+            r.set_pill_selected_style(true);
+            rows_.push_back(&r);
+            if (!first_row) first_row = &r;
+            if (on) first_sel = &r;
+        }
+        list_->set_items_count(rows_.size());
+        if (first_sel) list_->request_initial_scroll(selected_idx);
+        open_morph(ui);
+        if (first_sel) ui.focus(first_sel);
+        else if (first_row) ui.focus(first_row);
+    }
+
     bool handle_wheel(Ui &ui, float notches) { return on_wheel(ui, notches); }
 
  protected:
@@ -1198,28 +1233,23 @@ void SettingsScreen::open_proxies(Ui &ui, const std::string &focus) {
     for (const auto &[name, r] : rules) {
         if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
     }
-    auto d = std::make_unique<GlassDialog>("Proxies", "Choose a provider to change how its videos are fetched.");
-    Dialog *dlg = d.get();
-    auto &scroll = d->body().add<ScrollView>();
-    scroll.set_height(Dim::fixed(names.size() > 7 ? 560.0f : std::max<size_t>(names.size(), 1) * 80.0f));
-    scroll.set_width(Dim::fixed(GlassDialog::kContentWidth));
-    auto &list = scroll.add<Column>(6);
-    View *first = nullptr, *focused = nullptr;
-    if (names.empty()) list.add<Label>("No providers are loaded.");
-    for (const auto &name : names) {
-        const auto it = rules.find(name);
-        auto &row = list.add<GlowValueRow>(name, it == rules.end() ? "Direct" : rule_label(it->second), [this, dlg, name](Ui &u) {
-            dlg->dismiss(u);
-            open_proxy_rule(u, name);
-        });
-        row.name = "proxies." + name;
-        if (!first) first = &row;
-        if (name == focus) focused = &row;
+    if (names.empty()) {
+        ui.toast("No providers are loaded.");
+        return;
     }
-    d->add_button("Done");
-    ui.show_dialog(std::move(d));
-    if (focused) ui.focus(focused);
-    else if (first) ui.focus(first);
+    std::vector<std::string> labels;
+    labels.reserve(names.size());
+    size_t sel = 0;
+    for (size_t i = 0; i < names.size(); ++i) {
+        const auto it = rules.find(names[i]);
+        labels.push_back(names[i] + "  ·  " + (it == rules.end() ? std::string("Direct") : rule_label(it->second)));
+        if (!focus.empty() && names[i] == focus) sel = i;
+    }
+    if (!picker_ || !proxies_) return;
+    picker_->open_single(ui, *proxies_, "Proxies", "Choose a provider to change how its videos are fetched.",
+                         std::move(labels), sel, [this, names](Ui &u, size_t idx) {
+                             if (idx < names.size()) open_proxy_rule(u, names[idx]);
+                         });
 }
 
 void SettingsScreen::open_proxy_rule(Ui &ui, const std::string &provider) {
@@ -1230,25 +1260,41 @@ void SettingsScreen::open_proxy_rule(Ui &ui, const std::string &provider) {
         refresh();
         open_proxies(u, provider);
     };
-    // Dialog buttons dismiss the dialog before their handler runs.
-    d->add_button("Direct", [apply](Ui &u) { apply(u, settings::ProxyRule{}); }).name = "proxy.direct";
-    d->add_button("Free proxy", [this, provider, cur, apply](Ui &u) {
-        std::vector<std::string> names;
-        size_t sel = 0;
+    PillButton &cancel = d->add_outline_button("Cancel", [this, provider](Ui &u) { open_proxies(u, provider); }, false);
+    d->add_outline_button("Direct", [apply](Ui &u) { apply(u, settings::ProxyRule{}); },
+                          cur.type == settings::ProxyRule::Type::Off)
+        .name = "proxy.direct";
+    d->add_outline_button("Free proxy", [this, provider, cur, apply](Ui &u) {
+        auto cd = std::make_unique<GlassDialog>(provider + ": proxy country", "Choose a country for the free proxy.");
+        Dialog *cdlg = cd.get();
+        auto &scroll = cd->body().add<ScrollView>();
+        scroll.set_height(Dim::fixed(440.0f));
+        scroll.set_width(Dim::fixed(GlassDialog::kContentWidth));
+        auto &col = scroll.add<Column>(8.0f);
+        View *sel_v = nullptr;
         for (size_t i = 0; i < std::size(kProxyCountries); i++) {
-            names.push_back(kProxyCountries[i].name);
-            if (cur.country == kProxyCountries[i].code) sel = i;
+            const bool active = (cur.type == settings::ProxyRule::Type::Free && cur.country == kProxyCountries[i].code);
+            auto &b = col.add<PillButton>(kProxyCountries[i].name, active ? "check" : "", PillButton::Style::Glass,
+                                          [cdlg, apply, i](Ui &v) {
+                                              cdlg->dismiss(v);
+                                              settings::ProxyRule r;
+                                              r.type = settings::ProxyRule::Type::Free;
+                                              r.country = kProxyCountries[i].code;
+                                              apply(v, r);
+                                          },
+                                          56);
+            b.set_outline_style(true, active);
+            if (active) sel_v = &b;
         }
-        show_single_select(u, provider + ": proxy country", names, sel, [apply](Ui &v, size_t i) {
-            settings::ProxyRule r;
-            r.type = settings::ProxyRule::Type::Free;
-            r.country = kProxyCountries[i].code;
-            apply(v, r);
-        });
-    }).name = "proxy.free";
-    d->add_button("My proxy", [this, provider, cur](Ui &u) { open_personal_proxy(u, provider, cur); }).name = "proxy.mine";
-    d->add_button("Cancel", [this, provider](Ui &u) { open_proxies(u, provider); });
+        PillButton &cc = cd->add_outline_button("Back", [this, provider](Ui &v) { open_proxy_rule(v, provider); }, false);
+        u.show_dialog(std::move(cd));
+        u.focus(sel_v ? sel_v : &cc);
+    }, cur.type == settings::ProxyRule::Type::Free).name = "proxy.free";
+    d->add_outline_button("My proxy", [this, provider, cur](Ui &u) { open_personal_proxy(u, provider, cur); },
+                          cur.type == settings::ProxyRule::Type::Personal)
+        .name = "proxy.mine";
     ui.show_dialog(std::move(d));
+    ui.focus(&cancel);
 }
 
 void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, const settings::ProxyRule &cur) {
@@ -1304,8 +1350,8 @@ void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, co
         dlg->dismiss(u);
         save(u);
     });
-    d->add_button("Cancel", [this, provider](Ui &u) { open_proxies(u, provider); });
-    d->add_button("Save", save).name = "proxy.mine.save";
+    d->add_outline_button("Cancel", [this, provider](Ui &u) { open_proxies(u, provider); }, false);
+    d->add_outline_button("Save", save, true).name = "proxy.mine.save";
     ui.show_dialog(std::move(d));
     ui.focus(a);
 }

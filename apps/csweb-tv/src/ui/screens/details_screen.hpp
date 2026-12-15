@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Details (designs 03 and 04), behaving like CloudStream's ResultFragmentTv/ResultViewModel2:
-//   - the provider's load() for the item: backdrop, title, meta line, tags, plot, cast, recommendations;
-//   - a movie (or live stream) plays its own data; a series lists its episodes grouped by
-//     (dub status, season) and, past 60 episodes, split into ranges of 50 (EPISODE_RANGE_SIZE on TV);
-//   - Play starts the first episode of the group shown, or Resume the one DataStoreHelper kept;
-//     choosing an episode opens the player; episodes show how much was watched;
-//   - the bookmark button puts the show in one of the library lists (WatchType).
+// Details (Apple TV style):
+//   - Full-screen hero with decode-first A/B backdrop, source pill, logo/title, meta, plot,
+//     date/duration, Play/Resume + Library dropdown ("+" / check) + Info button, "Starring …",
+//     and peek of the first row.
+//   - Single scroll progress p (0..1) cross-fades sharp -> pre-blurred SharedBackdrop, fades/lifts
+//     hero text, and reveals a pinned small centered title at the top.
+//   - TV/Anime order: Sub/Dub dropdown (if >1), Season tabs (if >1 season) OR Episode range dropdown
+//     (if flat list >50), virtualised horizontal Episodes rail, Trailers, Cast & Crew, Related, About.
+//   - Movie order: Cast & Crew, Trailers, Related, About (with CNC verse / NetMirror 1-ep fix).
 #pragma once
 
 #include "app/router.hpp"
 #include "runtime/episode_groups.hpp"
 #include "runtime/runtime_types.hpp"
+#include "ui/widgets/edge_scroll_rail.hpp"
 
 #include "wnk/ui/collection.hpp"
 #include "wnk/ui/navigation.hpp"
@@ -22,7 +25,10 @@
 
 namespace csweb::ui {
 
-class Backdrop;
+class DetailsBackdropLayer;
+class DetailsLibraryDropdown;
+class DetailsOptionDropdown;
+class DetailsTitleView;
 class PillButton;
 
 class DetailsScreen : public wnk::ui::Screen {
@@ -30,45 +36,105 @@ class DetailsScreen : public wnk::ui::Screen {
     DetailsScreen(app::Services &s, std::string provider, runtime::SearchResult item, bool resume = false);
     ~DetailsScreen() override;
     void on_show(wnk::ui::Ui &ui) override;
+    void on_hide(wnk::ui::Ui &ui) override;
 
+ protected:
+    void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
+    void update(wnk::ui::Ui &ui, float dt) override;
+    bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+    bool on_wheel(wnk::ui::Ui &ui, float notches) override;
+    void on_descendant_focused(wnk::ui::Ui &ui, wnk::ui::View *child, wnk::ui::View *focused) override;
 
  private:
     void load(wnk::ui::Ui &ui);
+    void show_summary(wnk::ui::Ui &ui);
     void show(wnk::ui::Ui &ui);
-    void show_group(const runtime::EpisodeGroup &g, size_t range);
+    void show_group(const runtime::EpisodeGroup &g, size_t focus_idx = 0);
     void play(wnk::ui::Ui &ui, const runtime::Episode *ep);
     void play_resume(wnk::ui::Ui &ui);
     void refresh_library();
-    void choose_list(wnk::ui::Ui &ui);
+    void open_library_dropdown(wnk::ui::Ui &ui);
+    void open_dub_dropdown(wnk::ui::Ui &ui);
+    void open_range_dropdown(wnk::ui::Ui &ui);
+    void scroll_to_view(wnk::ui::View *v);
+    void scroll_to_hero(wnk::ui::Ui &ui);
+    void focus_first_section(wnk::ui::Ui &ui);
+    bool any_dropdown_open() const;
     library::Show show_info() const;
     static library::EpisodeRef episode_ref(const runtime::Episode &ep);
-    std::string group_label(const runtime::EpisodeGroup &g) const;
+    std::string season_label(int season) const;
+    void rebuild_sections_order();
 
     app::Services &s_;
     std::string provider_;
     runtime::SearchResult item_;
     runtime::Details details_;
+    bool is_movie_ = false;
     std::map<runtime::EpisodeGroup, std::vector<runtime::Episode>> groups_;
+    std::vector<std::string> dubs_;
+    std::vector<int> seasons_;
     runtime::EpisodeGroup group_;
-    size_t range_ = 0;
+    std::map<runtime::EpisodeGroup, size_t> remembered_ep_;
     runtime::RuntimeClient::RequestId request_ = 0;
     bool loaded_ = false;
     bool resume_on_load_ = false;
-    std::vector<std::pair<class EpisodeRow *, std::string>> rows_;  // shown rows and their episode data
 
-    Backdrop *backdrop_ = nullptr;
-    wnk::ui::Column *content_ = nullptr;
-    wnk::ui::Label *title_ = nullptr, *meta_ = nullptr, *tags_ = nullptr, *plot_ = nullptr, *status_ = nullptr;
-    PillButton *play_ = nullptr, *resume_ = nullptr, *bookmark_ = nullptr;
-    PillButton *loading_ = nullptr;  // stands where Play will be until the details arrive (issue #26)
+    DetailsBackdropLayer *backdrop_ = nullptr;
+    wnk::ui::View *scroll_canvas_ = nullptr;
+    wnk::ui::View *hero_box_ = nullptr;
+    PillButton *source_pill_ = nullptr;
+    DetailsTitleView *hero_title_ = nullptr;
+    wnk::ui::Label *meta_ = nullptr;
+    wnk::ui::Label *plot_ = nullptr;
+    wnk::ui::Label *date_dur_ = nullptr;
+    wnk::ui::Label *status_ = nullptr;
+    wnk::ui::Label *starring_ = nullptr;
+    PillButton *loading_ = nullptr;
+    PillButton *retry_btn_ = nullptr;
+    PillButton *play_ = nullptr;
+    PillButton *resume_ = nullptr;
+    PillButton *bookmark_ = nullptr;
+    PillButton *info_btn_ = nullptr;
+
+    // Sections container (vertical flow inside scroll_canvas_)
+    class DetailsSectionsView;
+    DetailsSectionsView *sections_ = nullptr;
+    wnk::ui::Row *ep_controls_row_ = nullptr;
+    PillButton *dub_pill_ = nullptr;
+    PillButton *range_pill_ = nullptr;
+    EdgeScrollRail *season_rail_ = nullptr;
+    wnk::ui::Label *ep_title_ = nullptr;
+    EdgeScrollRail *episodes_rail_ = nullptr;
+
+    wnk::ui::Label *trailers_title_ = nullptr;
+    EdgeScrollRail *trailers_rail_ = nullptr;
+
+    wnk::ui::Label *cast_title_ = nullptr;
+    EdgeScrollRail *cast_rail_ = nullptr;
+
+    wnk::ui::Label *more_title_ = nullptr;
+    EdgeScrollRail *more_rail_ = nullptr;
+
+    wnk::ui::View *about_section_ = nullptr;
+
+    // Shared MorphDropdowns
+    DetailsLibraryDropdown *library_dropdown_ = nullptr;
+    DetailsOptionDropdown *dub_dropdown_ = nullptr;
+    DetailsOptionDropdown *range_dropdown_ = nullptr;
+
+    // Vertical transform scroll state (single owner)
+    float scroll_y_ = 0.0f;
+    float scroll_target_ = 0.0f;
+    float max_scroll_ = 0.0f;
+    float scroll_p_ = 0.0f;
+
     core::Signal::Subscription library_sub_;
-    core::Signal::Subscription plugins_sub_;  // waiting for the provider's plugin to load
+    core::Signal::Subscription plugins_sub_;
     bool waiting_plugins_ = false;
-    wnk::ui::Row *group_row_ = nullptr, *range_row_ = nullptr;
-    wnk::ui::Column *episodes_ = nullptr;
-    wnk::ui::Label *cast_title_ = nullptr, *more_title_ = nullptr;
-    wnk::ui::CollectionView *cast_ = nullptr;  // ActorAdaptor: photo, name, role
-    wnk::ui::CollectionView *more_ = nullptr;
+    bool runtime_retried_ = false;
+    bool summary_shown_ = false;
+    std::optional<size_t> pending_range_focus_;
+    double load_start_ms_ = 0.0;
     wnk::async::Lifetime life_;
 };
 

@@ -96,6 +96,11 @@ class HomeScreen : public wnk::ui::Screen {
     int last_profile_key_ = -1;
     size_t hero_index_ = 0;
     double hero_idle_ms_ = 0.0;
+    bool preloaded_next_ = false;
+    int slide_dir_ = 1;
+    uint64_t hero_logo_token_ = 0;
+    wnk::image::ImageTicket hero_logo_ticket_ = 0;
+    std::string hero_logo_url_;
     bool hero_set_ = false;
     bool hero_done_ = false;
     bool hero_ready_ = false;
@@ -135,6 +140,7 @@ class HomeScreen : public wnk::ui::Screen {
     wnk::ui::Column *content_ = nullptr;
     wnk::ui::Column *hero_ = nullptr;
     wnk::ui::Label *hero_title_ = nullptr, *hero_meta_ = nullptr, *hero_plot_ = nullptr, *hero_tagline_ = nullptr;
+    wnk::ui::ImageView *hero_logo_ = nullptr;
     PillButton *hero_play_ = nullptr, *hero_next_ = nullptr;
     std::unique_ptr<HeroDots> hero_dots_owned_;
     HeroDots *hero_dots_ = nullptr;

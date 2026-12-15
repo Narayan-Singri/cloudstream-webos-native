@@ -1238,7 +1238,7 @@ void SearchScreen::rebuild_panel() {
     }
 
     if (auto *sp = dynamic_cast<SearchSquirclePanel *>(panel_box_)) {
-        sp->set_target_height(est_h, lightweight_slide_);
+        sp->set_target_height(est_h, true);
     }
 }
 
