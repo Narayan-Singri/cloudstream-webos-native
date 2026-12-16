@@ -49,6 +49,7 @@ class HomeScreen : public wnk::ui::Screen {
     struct Row {
         std::string name;
         bool horizontal = false;
+        bool is_top10 = false;
         std::vector<runtime::SearchResult> items;
         RowHeader *header = nullptr;
         HomeRail *rail = nullptr;
@@ -162,6 +163,8 @@ class HomeScreen : public wnk::ui::Screen {
     core::Signal::Subscription library_sub_;
     core::Signal::Subscription profile_sub_;
     core::Signal::Subscription plugins_sub_;
+    std::shared_ptr<float> top10_dark_t_ = std::make_shared<float>(0.0f);
+    bool top10_light_bg_ = false;
     wnk::async::Lifetime life_;
 };
 

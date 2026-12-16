@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/screens/home_screen.hpp"
 
+#include "ui/theme/top10_digits.hpp"
+
 #include "core/guard.hpp"
 #include "settings/preferences.hpp"
 #include "ui/dialogs/clear_watch_history.hpp"
@@ -272,21 +274,29 @@ class HeroBackdropLayer : public View {
 
         const float raw_cf = (in_ready_ && in_tex_ != wnk::render::kNoTexture) ? std::clamp(cf_t_, 0.0f, 1.0f) : 0.0f;
         const float inv = 1.0f - raw_cf;
-        const float slide_e = 1.0f - inv * inv * inv * inv;  // quartic-out ~520ms (cubic-bezier(0.16, 1, 0.3, 1) feel)
-        const float cf = slide_e;
+        const float eased_t = 1.0f - inv * inv * inv * inv * inv;  // quintic ease-out ~700ms (cubic-bezier(0.22,1,0.36,1))
+        const float cf = eased_t;
         const float dir = static_cast<float>(slide_dir_);
-        const float slide_px = f.w * 0.18f;
+        const float parallax = 0.25f;
         if (out_tex_ == wnk::render::kNoTexture) {
             r.fill_rect(f, ui.fade(theme::kBackground));
         } else if (in_ready_ && in_tex_ != wnk::render::kNoTexture) {
-            const wnk::Rect out_dst{f.x - dir * slide_px * slide_e, f.y, f.w, f.h};
-            draw_cover(r, out_tex_, out_w_, out_h_, out_dst, ui.alpha() * (1.0f - raw_cf));
+            const float out_container_x = -dir * f.w * eased_t;
+            const wnk::Rect out_clip{f.x + out_container_x, f.y, f.w, f.h};
+            r.push_clip(out_clip);
+            const wnk::Rect out_dst{f.x + out_container_x * (1.0f - parallax), f.y, f.w, f.h};
+            draw_cover(r, out_tex_, out_w_, out_h_, out_dst, ui.alpha());
+            r.pop_clip();
         } else {
             draw_cover(r, out_tex_, out_w_, out_h_, f, ui.alpha());
         }
         if (in_ready_ && in_tex_ != wnk::render::kNoTexture) {
-            const wnk::Rect in_dst{f.x + dir * slide_px * (1.0f - slide_e), f.y, f.w, f.h};
-            draw_cover(r, in_tex_, in_w_, in_h_, in_dst, ui.alpha() * raw_cf);
+            const float in_container_x = dir * f.w * (1.0f - eased_t);
+            const wnk::Rect in_clip{f.x + in_container_x, f.y, f.w, f.h};
+            r.push_clip(in_clip);
+            const wnk::Rect in_dst{f.x + in_container_x * (1.0f - parallax), f.y, f.w, f.h};
+            draw_cover(r, in_tex_, in_w_, in_h_, in_dst, ui.alpha());
+            r.pop_clip();
         }
 
         if (p_ <= 0.001f && HeroBackdropService::shared().is_settled() &&
@@ -316,8 +326,28 @@ class HeroBackdropLayer : public View {
         const auto &pub_img = (in_ready_ && cf > 0.35f && in_blur_img_) ? in_blur_img_ : out_blur_img_;
         if (pub_img && pub_img->width > 0) {
             glass::publish(ui, {pub_img, f, 0.35f, 0.45f, 0.25f, false});
+            if (pub_img.get() != last_lum_ptr_) {
+                last_lum_ptr_ = pub_img.get();
+                const int w = pub_img->width, h = pub_img->height;
+                const uint8_t *px = pub_img->rgba.data();
+                double sum = 0.0;
+                int samples = 0;
+                for (int gy = 0; gy < 16; ++gy) {
+                    const int py = std::clamp((gy * h) / 16 + h / 32, 0, h - 1);
+                    for (int gx = 0; gx < 16; ++gx) {
+                        const int pxx = std::clamp((gx * w) / 16 + w / 32, 0, w - 1);
+                        const uint8_t *p = px + (py * w + pxx) * 4;
+                        sum += (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255.0;
+                        ++samples;
+                    }
+                }
+                last_lum_ = samples > 0 ? static_cast<float>(sum / samples) : 0.2f;
+            }
         }
     }
+
+ public:
+    float last_luminance() const { return last_lum_; }
 
  private:
     FailedFn on_failed_;
@@ -338,6 +368,192 @@ class HeroBackdropLayer : public View {
     wnk::render::TextureId in_blur_tex_ = wnk::render::kNoTexture;
     float p_ = 0.0f;
     int slide_dir_ = 1;
+    const glass::Blurred *last_lum_ptr_ = nullptr;
+    float last_lum_ = 0.2f;
+};
+
+// ====================================================================================================
+// Netflix-style Top 10 Card: hollow outlined SDF numeral (1..10) + overlapping PosterCard
+// ====================================================================================================
+namespace {
+float sd_seg_pt(float px, float py, float x1, float y1, float x2, float y2) {
+    const float vx = x2 - x1, vy = y2 - y1;
+    const float wx = px - x1, wy = py - y1;
+    const float c1 = vx * wx + vy * wy;
+    if (c1 <= 0.0f) return std::hypot(px - x1, py - y1);
+    const float c2 = vx * vx + vy * vy;
+    if (c2 <= c1) return std::hypot(px - x2, py - y2);
+    const float b = c1 / c2;
+    return std::hypot(px - (x1 + b * vx), py - (y1 + b * vy));
+}
+
+wnk::render::TextureId rank_outline_tex(wnk::render::Renderer &r, size_t rank, int &out_w, int &out_h,
+                                        float &out_last_frac) {
+    struct Entry {
+        wnk::render::TextureId tex = wnk::render::kNoTexture;
+        int w = 0, h = 0;
+        float last_frac = 1.0f;
+    };
+    static std::unordered_map<size_t, Entry> cache;
+    static wnk::render::Renderer *cached_r = nullptr;
+    if (cached_r != &r) {
+        cache.clear();
+        cached_r = &r;
+    }
+    if (auto it = cache.find(rank); it != cache.end()) {
+        out_w = it->second.w;
+        out_h = it->second.h;
+        out_last_frac = it->second.last_frac;
+        return it->second.tex;
+    }
+    const std::string text = std::to_string(rank);
+    const int h = 204;
+    const float scale = static_cast<float>(h - 10);
+    const float pad_x = 6.0f;
+    const float pad_y = 5.0f;
+    const float tracking = 0.01f;
+    float total_adv = 0.0f;
+    for (size_t di = 0; di < text.size(); ++di) {
+        total_adv += top10_digits::glyph(text[di]).advance;
+        if (di + 1 < text.size()) total_adv += tracking;
+    }
+    const int w = std::max(16, static_cast<int>(std::ceil(total_adv * scale + pad_x * 2.0f)));
+    const float last_adv = top10_digits::glyph(text.back()).advance;
+    const float last_frac = std::clamp((last_adv * scale) / static_cast<float>(w), 0.1f, 1.0f);
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0);
+    const float half_stroke = 1.75f;  // ~3.5px crisp outline
+
+    // Pre-transform glyph contours to pixel coordinates once per rank
+    struct Poly {
+        std::vector<top10_digits::Pt> pts;
+        float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
+    };
+    std::vector<Poly> polys;
+    float x_cur = pad_x;
+    for (size_t di = 0; di < text.size(); ++di) {
+        const auto &g = top10_digits::glyph(text[di]);
+        for (const auto &c : g.contours) {
+            if (c.size() < 2) continue;
+            Poly p;
+            p.pts.reserve(c.size());
+            for (const auto &pt : c) {
+                const float px = x_cur + pt.x * scale;
+                const float py = pad_y + pt.y * scale;
+                p.pts.push_back({px, py});
+                p.min_x = std::min(p.min_x, px);
+                p.max_x = std::max(p.max_x, px);
+                p.min_y = std::min(p.min_y, py);
+                p.max_y = std::max(p.max_y, py);
+            }
+            polys.push_back(std::move(p));
+        }
+        x_cur += (g.advance + tracking) * scale;
+    }
+
+    const float bb_pad = half_stroke + 2.0f;
+    for (int y = 0; y < h; ++y) {
+        const float py = static_cast<float>(y) + 0.5f;
+        for (int x = 0; x < w; ++x) {
+            const float px = static_cast<float>(x) + 0.5f;
+            float d = 1e9f;
+            for (const auto &p : polys) {
+                if (px < p.min_x - bb_pad || px > p.max_x + bb_pad || py < p.min_y - bb_pad ||
+                    py > p.max_y + bb_pad) {
+                    continue;
+                }
+                const size_t n = p.pts.size();
+                for (size_t i = 0; i < n; ++i) {
+                    const auto &a = p.pts[i];
+                    const auto &b = p.pts[(i + 1) % n];
+                    d = std::min(d, sd_seg_pt(px, py, a.x, a.y, b.x, b.y));
+                }
+            }
+            const float a = std::clamp(1.0f - (d - half_stroke) / 1.25f, 0.0f, 1.0f);
+            if (a > 0.005f) {
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+                rgba[idx + 0] = 255;
+                rgba[idx + 1] = 255;
+                rgba[idx + 2] = 255;
+                rgba[idx + 3] = static_cast<uint8_t>(std::round(a * 255.0f));
+            }
+        }
+    }
+    Entry e;
+    e.tex = r.create_texture(w, h, rgba.data());
+    e.w = w;
+    e.h = h;
+    e.last_frac = last_frac;
+    cache[rank] = e;
+    out_w = w;
+    out_h = h;
+    out_last_frac = last_frac;
+    return e.tex;
+}
+
+bool is_top10_title(const std::string &name) {
+    std::string low;
+    low.reserve(name.size());
+    for (unsigned char c : name) low.push_back(static_cast<char>(std::tolower(c)));
+    const size_t pos = low.find("top");
+    if (pos == std::string::npos) return false;
+    size_t p = pos + 3;
+    while (p < low.size() && std::isspace(static_cast<unsigned char>(low[p]))) ++p;
+    return p + 1 < low.size() && low[p] == '1' && low[p + 1] == '0';
+}
+}  // namespace
+
+class Top10Card : public View {
+ public:
+    Top10Card(size_t rank, std::string title, std::string image_url, std::string subtitle,
+              std::shared_ptr<float> dark_t)
+        : rank_(rank), dark_t_(std::move(dark_t)) {
+        set_focusable(false);
+        poster_ = &add<PosterCard>(std::move(title), std::move(image_url), std::move(subtitle));
+        poster_->image_aspect = 1.5f;
+        poster_->set_width(Dim::fixed(kPosterCell.w));
+        poster_->set_height(Dim::fixed(kPosterCell.h));
+    }
+
+    PosterCard &poster() { return *poster_; }
+
+ protected:
+    wnk::Size measure_content(Ui &ui, wnk::Size av) override {
+        const wnk::Size ps = poster_->measure(ui, av);
+        return {164.0f + ps.w, ps.h};
+    }
+
+    void layout_content(Ui &ui, const wnk::Rect &c) override {
+        const float pw = kPosterCell.w;
+        poster_->layout(ui, {c.right() - pw, c.y, pw, c.h});
+    }
+
+    void draw(Ui &ui) override {
+        auto &r = ui.renderer();
+        int tw = 0, th = 0;
+        float last_frac = 1.0f;
+        const wnk::render::TextureId tex = rank_outline_tex(r, rank_, tw, th, last_frac);
+        if (tex != wnk::render::kNoTexture && tw > 0 && th > 0) {
+            const wnk::Rect c = frame();
+            const wnk::Rect pf = poster_->frame();
+            const float target_h = pf.h * 0.56f;
+            const float target_w = target_h * (static_cast<float>(tw) / static_cast<float>(th));
+            const float last_digit_w = target_w * last_frac;
+            const float overlap = std::min(target_w * 0.14f, last_digit_w * 0.32f);
+            const float nx = std::max(c.x, pf.x - target_w + overlap);
+            const wnk::Rect dst{nx, pf.y + pf.h - target_h - 46.0f, target_w, target_h};
+            const float dt = dark_t_ ? *dark_t_ : 0.0f;
+            const uint8_t ch = static_cast<uint8_t>(std::round(255.0f - (255.0f - 17.0f) * dt));
+            const bool focused = ui.has_focus_within(this);
+            const theme::Color col{ch, ch, ch, focused ? uint8_t(255) : uint8_t(198)};
+            r.draw_image(tex, dst, ui.fade(col));
+        }
+        View::draw(ui);
+    }
+
+ private:
+    size_t rank_ = 1;
+    std::shared_ptr<float> dark_t_;
+    PosterCard *poster_ = nullptr;
 };
 
 // ====================================================================================================
@@ -1155,6 +1371,15 @@ void HomeScreen::update(Ui &ui, float dt) {
         pending_.pop_front();
         request_section(ui, index);
     }
+    if (backdrop_) {
+        const float lum = backdrop_->last_luminance();
+        if (!top10_light_bg_ && lum > 0.60f) top10_light_bg_ = true;
+        else if (top10_light_bg_ && lum < 0.50f) top10_light_bg_ = false;
+        const float target = top10_light_bg_ ? 1.0f : 0.0f;
+        const float step = dt / 0.30f;
+        if (*top10_dark_t_ < target) *top10_dark_t_ = std::min(target, *top10_dark_t_ + step);
+        else if (*top10_dark_t_ > target) *top10_dark_t_ = std::max(target, *top10_dark_t_ - step);
+    }
     if (hero_ready_ && !hero_img_logged_ && backdrop_ && backdrop_->is_settled()) {
         hero_img_logged_ = true;
         WNK_LOGI(kCat, "timing: hero image decoded");
@@ -1260,8 +1485,9 @@ HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
     auto row = std::make_unique<Row>();
     row->name = name;
     row->horizontal = horizontal;
+    row->is_top10 = !horizontal && is_top10_title(name);
     row->header = &rows_box_->add<RowHeader>(name.empty() ? provider_ : name);
-    const wnk::Size cell = horizontal ? kStillCell : kPosterCell;
+    const wnk::Size cell = horizontal ? kStillCell : (row->is_top10 ? wnk::Size{kPosterCell.w + 164.0f, kPosterCell.h} : kPosterCell);
     row->rail = &rows_box_->add<HomeRail>(cell, 28);
     row->rail->set_width(Dim::fill());
     row->rail->set_height(Dim::fixed(cell.h + 40));
@@ -1276,9 +1502,15 @@ HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
 
 void HomeScreen::rebuild_row(Row &row) {
     Row *raw = &row;
-    row.rail->set_items(row.items.size(), [raw](Ui &, size_t i) {
+    const size_t count = row.is_top10 ? std::min<size_t>(10, row.items.size()) : row.items.size();
+    auto dark_t = top10_dark_t_;
+    row.rail->set_items(count, [raw, dark_t](Ui &, size_t i) -> std::unique_ptr<View> {
         const auto &it = raw->items[i];
-        auto card = std::make_unique<PosterCard>(it.name, it.poster_url, it.year > 0 ? std::to_string(it.year) : std::string());
+        const std::string sub = it.year > 0 ? std::to_string(it.year) : std::string();
+        if (raw->is_top10) {
+            return std::make_unique<Top10Card>(i + 1, it.name, it.poster_url, sub, dark_t);
+        }
+        auto card = std::make_unique<PosterCard>(it.name, it.poster_url, sub);
         card->image_aspect = raw->horizontal ? 9.0f / 16.0f : 1.5f;
         return card;
     });

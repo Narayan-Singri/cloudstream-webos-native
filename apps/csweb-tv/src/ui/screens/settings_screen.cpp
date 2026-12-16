@@ -8,6 +8,7 @@
 #include "settings/proxy_rules.hpp"
 #include "ui/dialogs/clear_watch_history.hpp"
 #include "ui/dialogs/multi_select.hpp"
+#include "ui/theme/player_tokens.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/widgets/glass_dialog.hpp"
 #include "ui/widgets/glow_controls.hpp"
@@ -1242,12 +1243,11 @@ void SettingsScreen::open_proxies(Ui &ui, const std::string &focus) {
     size_t sel = 0;
     for (size_t i = 0; i < names.size(); ++i) {
         const auto it = rules.find(names[i]);
-        labels.push_back(names[i] + "  ·  " + (it == rules.end() ? std::string("Direct") : rule_label(it->second)));
-        if (!focus.empty() && names[i] == focus) sel = i;
+        labels.push_back(names[i] + "\t" + (it == rules.end() ? std::string("Direct") : rule_label(it->second)) + "  >");
     }
     if (!picker_ || !proxies_) return;
     picker_->open_single(ui, *proxies_, "Proxies", "Choose a provider to change how its videos are fetched.",
-                         std::move(labels), sel, [this, names](Ui &u, size_t idx) {
+                         std::move(labels), SIZE_MAX, [this, names](Ui &u, size_t idx) {
                              if (idx < names.size()) open_proxy_rule(u, names[idx]);
                          });
 }
@@ -1297,13 +1297,49 @@ void SettingsScreen::open_proxy_rule(Ui &ui, const std::string &provider) {
     ui.focus(&cancel);
 }
 
+// Pill-shaped input matching SearchBarContainer's glass::panel_style()
+class ProxyPillTextField : public GlowTextField {
+ public:
+    explicit ProxyPillTextField(std::string placeholder) : GlowTextField(std::move(placeholder)) {
+        set_chromeless(true);
+        set_width(Dim::fill());
+        set_height(Dim::fixed(60.0f));
+        set_padding({28.0f, 12.0f, 28.0f, 12.0f});
+    }
+
+ protected:
+    void update(Ui &ui, float dt) override {
+        GlowTextField::update(ui, dt);
+        const float target = ui.is_focused(this) ? 1.0f : 0.0f;
+        focus_t_ += (target - focus_t_) * std::min(1.0f, dt / 0.22f);
+    }
+
+    void draw(Ui &ui) override {
+        const wnk::Rect base = frame();
+        const float s = 1.0f + 0.015f * focus_t_;
+        const float nw = base.w * s, nh = base.h * (1.0f + 0.10f * focus_t_);
+        const wnk::Rect f{base.x + (base.w - nw) * 0.5f, base.y + (base.h - nh) * 0.5f - 2.0f * focus_t_, nw, nh};
+        const float rad = f.h * 0.5f;
+        auto &r = ui.renderer();
+        r.fill_rect(f, ui.fade(theme::kGlass), rad);
+        surface_.draw(ui, f, rad, glass::panel_style(), ui.alpha(), {}, glass::scroll_shift(*this));
+        r.stroke_rect(f, ui.fade(ui.is_focused(this) ? theme::Color::hex(0xFFFFFFFF) : theme::Color::hex(0xFFFFFF55)),
+                      ui.is_focused(this) ? 2.5f : 1.5f, rad);
+        GlowTextField::draw(ui);
+    }
+
+ private:
+    float focus_t_ = 0.0f;
+    glass::Surface surface_;
+};
+
 void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, const settings::ProxyRule &cur) {
     auto d = std::make_unique<GlassDialog>(provider + ": my proxy",
                                            "The proxy's address with its port, like socks5://1.2.3.4:1080 or "
                                            "1.2.3.4:8080 (HTTP). Login only if it needs one.");
     Dialog *dlg = d.get();
-    auto &addr = d->body().add<GlowTextField>("socks5://host:port or host:port");
-    addr.set_width(Dim::fixed(800));
+    d->body().set_gap(14.0f);
+    auto &addr = d->body().add<ProxyPillTextField>("socks5://host:port or host:port");
     addr.name = "proxy.mine.address";
     if (cur.type == settings::ProxyRule::Type::Personal) {
         // The saved address without its login (the login fields start empty; leaving them empty
@@ -1311,11 +1347,9 @@ void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, co
         std::string scheme = cur.url.substr(0, cur.url.find("://") + 3);
         addr.set_text(scheme + net::proxy_label(cur.url));
     }
-    auto &user = d->body().add<GlowTextField>("Username (optional)");
-    user.set_width(Dim::fixed(800));
+    auto &user = d->body().add<ProxyPillTextField>("Username (optional)");
     user.name = "proxy.mine.user";
-    auto &pass = d->body().add<GlowTextField>("Password (optional)");
-    pass.set_width(Dim::fixed(800));
+    auto &pass = d->body().add<ProxyPillTextField>("Password (optional)");
     pass.set_password(true);
     pass.name = "proxy.mine.password";
     TextField *a = &addr, *us = &user, *pw = &pass;

@@ -1188,7 +1188,7 @@ DetailsScreen::DetailsScreen(app::Services &s, std::string provider, runtime::Se
     : Screen(item.name), s_(s), provider_(std::move(provider)), item_(std::move(item)), resume_on_load_(resume) {
     name = "details";
     backdrop_ = &add<DetailsBackdropLayer>();
-    backdrop_->set_url(item_.poster_url);
+    // Hero gated until final details artwork & title logo are ready (no tile/list poster flash)
 
     scroll_canvas_ = &add<View>();
 
@@ -1243,11 +1243,13 @@ DetailsScreen::DetailsScreen(app::Services &s, std::string provider, runtime::Se
         }
     }, kActionBtnH);
     play_->name = "details.play";
+    play_->set_glow_enabled(false);
     play_->set_visible(false);
 
     resume_ = &hero_box_->add<PillButton>("Resume", "play", PillButton::Style::Primary,
                                           [this](Ui &ui) { play_resume(ui); }, kActionBtnH);
     resume_->name = "details.resume";
+    resume_->set_glow_enabled(false);
     resume_->set_visible(false);
 
     bookmark_ = &hero_box_->add<PillButton>("", "plus", PillButton::Style::Glass,
@@ -1507,7 +1509,7 @@ void DetailsScreen::update(Ui &ui, float dt) {
     const float hero_fade = 1.0f - smoothstep01(0.0f, home_tokens::kHeroFadeEndP, scroll_p_);
     hero_box_->set_opacity(hero_fade);
     hero_box_->set_translation({0.0f, -scroll_p_ * home_tokens::kHeroDetailsShiftY});
-    const bool hero_interactive = scroll_p_ < 0.45f;
+    const bool hero_interactive = (scroll_p_ < 0.45f) || (scroll_target_ < 1.0f);
     play_->set_enabled(hero_interactive && play_->visible());
     resume_->set_enabled(hero_interactive && resume_->visible());
     retry_btn_->set_enabled(hero_interactive && retry_btn_->visible());
@@ -1525,8 +1527,7 @@ bool DetailsScreen::any_dropdown_open() const {
 
 void DetailsScreen::scroll_to_view(View *v) {
     if (!v || !v->visible()) return;
-    const float current_y_screen = v->frame().y - scroll_y_;
-    const float desired = scroll_y_ + (current_y_screen - kSectionTargetY);
+    const float desired = v->frame().y - kSectionTargetY;
     scroll_target_ = std::clamp(desired, 0.0f, max_scroll_);
 }
 
@@ -1569,28 +1570,56 @@ void DetailsScreen::focus_first_section(Ui &ui) {
     if (about_section_->visible()) ui.focus(about_section_);
 }
 
-void DetailsScreen::on_descendant_focused(Ui &ui, View *child, View *focused) {
-    if (ui.focus_source() == FocusSource::Pointer || any_dropdown_open()) return;
-    if (child == hero_box_) {
+void DetailsScreen::on_descendant_focused(Ui &ui, View *, View *focused) {
+    if (ui.focus_source() == FocusSource::Pointer || any_dropdown_open() || !focused) return;
+    if (focused == hero_box_ || hero_box_->is_ancestor_of(focused)) {
         scroll_target_ = 0.0f;
         return;
     }
-    if (child == sections_) {
+    if (focused == sections_ || sections_->is_ancestor_of(focused)) {
         if (max_scroll_ <= 0.0f) {
             const wnk::Size sec_sz = sections_->measure(ui, {1920.0f - kHeroPaddingX * 2.0f, 10000.0f});
             max_scroll_ = std::max(0.0f, (kHeroBottomPeekY + sec_sz.h + 80.0f) - 1080.0f);
+            sections_->layout(ui, {kHeroPaddingX, kHeroBottomPeekY, 1920.0f - kHeroPaddingX * 2.0f, sec_sz.h});
         }
         View *target = focused;
         while (target && target->parent() != sections_) target = target->parent();
         if (target) {
-            const bool is_first = (target == ep_controls_row_ ||
-                                   (!ep_controls_row_->visible() && target == season_rail_) ||
-                                   (!ep_controls_row_->visible() && !season_rail_->visible() &&
-                                    target == episodes_rail_) ||
-                                   (is_movie_ && target == cast_rail_));
-            const float desired_y = is_first ? 380.0f : 130.0f;
-            const float current_y_screen = target->frame().y - scroll_y_;
-            scroll_target_ = std::clamp(scroll_y_ + (current_y_screen - desired_y), 0.0f, max_scroll_);
+            const bool in_ep_block = (target == ep_controls_row_ || target == season_rail_ ||
+                                      (!is_movie_ && target == episodes_rail_));
+            float blk_top = target->frame().y;
+            float blk_bot = target->frame().y + target->frame().h;
+            if (in_ep_block) {
+                blk_top = 1e9f;
+                blk_bot = -1e9f;
+                for (View *v : {static_cast<View *>(ep_controls_row_), static_cast<View *>(season_rail_),
+                                static_cast<View *>(episodes_rail_)}) {
+                    if (v && v->visible()) {
+                        blk_top = std::min(blk_top, v->frame().y);
+                        blk_bot = std::max(blk_bot, v->frame().y + v->frame().h);
+                    }
+                }
+            }
+            const float top_margin = 130.0f;
+            const float bottom_margin = 72.0f;
+            const float avail_h = 1080.0f - top_margin - bottom_margin;
+            const float view_top = scroll_target_ + top_margin;
+            const float view_bot = scroll_target_ + 1080.0f - bottom_margin;
+            if (blk_bot - blk_top <= avail_h) {
+                if (blk_top < view_top) {
+                    scroll_target_ = std::clamp(blk_top - top_margin, 0.0f, max_scroll_);
+                } else if (blk_bot > view_bot) {
+                    scroll_target_ = std::clamp(blk_bot - (1080.0f - bottom_margin), 0.0f, max_scroll_);
+                }
+            } else {
+                const float t_top = target->frame().y;
+                const float t_bot = target->frame().y + target->frame().h;
+                if (t_top < view_top) {
+                    scroll_target_ = std::clamp(t_top - top_margin, 0.0f, max_scroll_);
+                } else if (t_bot > view_bot) {
+                    scroll_target_ = std::clamp(t_bot - (1080.0f - bottom_margin), 0.0f, max_scroll_);
+                }
+            }
         }
     }
 }
@@ -1812,7 +1841,7 @@ void DetailsScreen::show_summary(Ui &ui) {
     const std::string art = !d.background_url.empty() ? d.background_url
                           : !d.poster_url.empty()     ? d.poster_url
                                                       : item_.poster_url;
-    backdrop_->set_url(art);
+    // Hero gated: keep backdrop hidden until final details arrive in show()
     if (!is_movie_) {
         loading_->set_text("Loading episodes…");
         loading_->set_visible(true);

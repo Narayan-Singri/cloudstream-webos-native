@@ -157,18 +157,21 @@ void MorphDropdown::OptionRow::update(Ui &ui, float dt) {
     const bool show_chev = hover_t_ > 0.01f;
     chev_->set_visible(show_chev);
     chev_shadow_->set_visible(show_chev);
-    chev_->set_opacity(hover_t_);
-    chev_shadow_->set_opacity(0.45f * hover_t_);
+    const bool is_split = (label_.find('\t') != std::string::npos);
+    chev_->set_opacity(is_split ? 0.0f : hover_t_);
+    chev_shadow_->set_opacity(is_split ? 0.0f : 0.45f * hover_t_);
     if (std::fabs(hover_t_ - prev) > 0.001f) layout_content(ui, frame());
 }
 
 void MorphDropdown::OptionRow::draw(Ui &ui) {
     auto &r = ui.renderer();
     const wnk::Rect f = frame();
-    if (selected_) {
-        if (pill_selected_) {
+    const bool is_split = (label_.find('\t') != std::string::npos);
+    if (selected_ || (is_split && hover_t_ > 0.01f)) {
+        const float a = selected_ ? 1.0f : hover_t_;
+        if (pill_selected_ || is_split) {
             const wnk::Rect pr{f.x + 6.0f, f.y + 4.0f, std::max(0.0f, f.w - 12.0f), std::max(0.0f, f.h - 8.0f)};
-            r.fill_rect(pr, ui.fade(theme::kSurfaceRaised), pr.h * 0.5f);
+            r.fill_rect(pr, ui.fade(theme::kSurfaceRaised.with_alpha(theme::kSurfaceRaised.a * a)), pr.h * 0.5f);
         } else {
             r.fill_rect(f, ui.fade(theme::kSurfaceRaised), 16.0f);
         }
@@ -176,16 +179,33 @@ void MorphDropdown::OptionRow::draw(Ui &ui) {
     const float scale = 1.0f + 0.03f * hover_t_;
     const float sz = theme::kLabel * scale;
     const float base_x = has_icon_ ? 52.0f : (pill_selected_ ? 24.0f : 18.0f);
-    const float x = f.x + base_x + 20.0f * hover_t_;
-    const float room = std::max(0.0f, f.right() - 14.0f - x);
+    const float x = f.x + base_x + (is_split ? 0.0f : 20.0f * hover_t_);
+    std::string left_lbl = label_;
+    std::string right_lbl;
+    if (is_split) {
+        const size_t tab = label_.find('\t');
+        left_lbl = label_.substr(0, tab);
+        right_lbl = label_.substr(tab + 1);
+    }
     const wnk::render::TextStyle fg{
         ui.theme().bold, sz, ui.fade(theme::kText.with_alpha(selected_ || hover_t_ > 0.1f ? 1.0f : 0.92f))};
-    std::string shown = label_;
+    float right_w = 0.0f;
+    if (!right_lbl.empty()) {
+        right_w = r.measure_text(fg, right_lbl) + 16.0f;
+    }
+    const float room = std::max(0.0f, f.right() - 24.0f - right_w - x);
+    std::string shown = left_lbl;
     if (r.measure_text(fg, shown) > room) {
         const auto lines = Label::wrap(r, fg, shown, room, 1);
         shown = lines.empty() ? std::string() : lines.front();
     }
     const float baseline = f.y + (f.h - r.line_height(fg)) * 0.5f + r.ascent(fg);
+    if (!right_lbl.empty()) {
+        const float rw = r.measure_text(fg, right_lbl);
+        const wnk::render::TextStyle rfg{
+            ui.theme().regular, sz * 0.92f, ui.fade(theme::kText.with_alpha(0.78f))};
+        r.draw_text(rfg, {f.right() - 24.0f - rw, baseline}, right_lbl);
+    }
     if (hover_t_ > 0.01f) {
         const wnk::render::TextStyle sh{ui.theme().bold, sz,
                                         ui.fade(theme::Color::hex(0x00000080).with_alpha(0.5f * hover_t_))};
