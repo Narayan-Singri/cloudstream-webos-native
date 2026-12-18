@@ -42,6 +42,11 @@ inline constexpr const char *kPreferDolbyVision = "csweb_prefer_dolby_vision";  
 inline constexpr const char *kPreferDolbyAtmos = "csweb_prefer_dolby_atmos";    // prioritize Dolby Atmos streams
 inline constexpr const char *kAppIcon = "csweb_app_icon";  // "smoke" (default), "interstellar", "fog"
 inline constexpr const char *kDns = "dns_key";  // DNS over HTTPS (SettingsGeneral), CloudStream's dns_pref_values
+inline constexpr const char *kTmdbEnabled = "csweb_tmdb_enabled";
+inline constexpr const char *kTmdbApiKey = "csweb_tmdb_api_key";
+inline constexpr const char *kTmdbPlugins = "csweb_tmdb_plugins";
+inline constexpr const char *kTmdbPluginsInit = "csweb_tmdb_plugins_init";
+inline constexpr const char *kTmdbPluginsSeen = "csweb_tmdb_plugins_seen";
 
 // CloudStream's "DNS over HTTPS" choices (arrays dns_pref / dns_pref_values; 3, OpenDNS, is unused).
 struct DnsChoice {

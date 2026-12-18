@@ -81,7 +81,7 @@ void IconView::draw(wnk::ui::Ui &ui) {
         dst.w = f.h * ia;
         dst.x += (f.w - dst.w) * 0.5f;
     }
-    ui.renderer().draw_image(ras.texture, dst, ui.fade(wnk::render::kWhite));
+    ui.renderer().draw_image(ras.texture, dst, ui.fade(tint_));
 }
 
 }  // namespace csweb::ui

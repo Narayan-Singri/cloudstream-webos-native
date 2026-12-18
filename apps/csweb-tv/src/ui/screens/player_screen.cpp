@@ -121,7 +121,7 @@ PlayerScreen::PlayerScreen(app::Services &s, app::PlayTarget target)
             stop_playback();
             s_.router->back(ui);
         },
-        player_tokens::kTopIconSize, true);
+        static_cast<int>(std::round(player_tokens::kTopIconSize * 1.2f)), true);
     back_btn_->name = "player.back";
 
     restart_btn_ = &top_left_row_->add<PlayerIconButton>(
@@ -131,7 +131,7 @@ PlayerScreen::PlayerScreen(app::Services &s, app::PlayTarget target)
             show_controls(false);
             (void)ui;
         },
-        player_tokens::kTopIconSize, true);
+        static_cast<int>(std::round(player_tokens::kTopIconSize * 1.2f)), true);
     restart_btn_->name = "player.restart";
 
     // 4c. Center controls: [-10s] [PLAY/PAUSE] [+10s]
@@ -606,7 +606,8 @@ void PlayerScreen::no_links(const std::string &why, bool link_hints) {
     }
     if (Ui *u = this->ui()) {
         u->set_clear_color(std::nullopt);
-        if (back_btn_) u->focus(back_btn_);
+        if (center_play_ && center_row_ && center_row_->visible()) u->focus(center_play_);
+        else if (back_btn_) u->focus(back_btn_);
     }
 }
 
@@ -755,6 +756,7 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
     hud_alpha_.value = 1.0f;
     hud_alpha_.target = 1.0f;
     was_controls_visible_ = true;
+    if (center_play_) ui.focus(center_play_);
     source_->set_text(link_label(link));
     ui.set_clear_color(wnk::render::kTransparent);
     std::shared_ptr<wnk::net::HttpTransport> http = s_.player_http ? s_.player_http : s_.ctx->http();
@@ -775,7 +777,15 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
             if (playback_start_ms_ == 0 && this->ui()) playback_start_ms_ = this->ui()->now_ms();
             if (current_ < links_.size()) populate_quality_badges(links_[current_], &snap);
             apply_aspect_mode(aspect_mode_);
-            if (!resumed_) {
+            if (pending_seek_us_ > 0) {
+                const int64_t tgt = (snap.duration_us > 0) ? std::min(pending_seek_us_, snap.duration_us) : pending_seek_us_;
+                WNK_LOGI(kCat, "player: source switch seeking to %lld s", static_cast<long long>(tgt / 1000000));
+                controller_->seek(tgt);
+                if (pending_was_paused_) controller_->pause();
+                pending_seek_us_ = -1;
+                pending_was_paused_ = false;
+                resumed_ = true;
+            } else if (!resumed_) {
                 resumed_ = true;
                 const int64_t start = s_.library->get().start_position_ms(target_.provider, target_.data);
                 if (start > 0) {
@@ -948,7 +958,13 @@ void PlayerScreen::update_right_buttons_visibility() {
 void PlayerScreen::show_controls(bool reset_focus) {
     if (Ui *u = this->ui()) {
         last_input_ms_ = u->now_ms();
-        if (reset_focus && center_play_) u->focus(center_play_);
+        if (hud_ && !hud_->visible()) hud_->set_visible(true);
+        if (hud_alpha_.value < 0.03f) hud_alpha_.value = 0.03f;
+        hud_alpha_.target = 1.0f;
+        if (reset_focus && center_play_ && center_row_ && center_row_->visible()) {
+            u->focus(center_play_);
+            WNK_LOGD(kCat, "player show_controls: focused center_play_");
+        }
     }
 }
 
@@ -1131,6 +1147,11 @@ void PlayerScreen::update(Ui &ui, float dt) {
     // Task 2: While loading/buffering, hide the 3 center buttons and show only the frosted spinner
     spinner_->set_visible(busy);
     center_row_->set_visible(!busy);
+    if (was_busy_ && !busy && !dialog_open && !(episode_sidebar_ && episode_sidebar_->is_open()) && center_play_ &&
+        ui.focused() != center_play_) {
+        ui.focus(center_play_);
+    }
+    was_busy_ = busy;
 
     poll_torrent(ui);
 
@@ -1150,17 +1171,20 @@ void PlayerScreen::update(Ui &ui, float dt) {
                       timeline_->seek_bar().scrubbing() || sidebar_open;
     const bool visible = keep || (ui.now_ms() - last_input_ms_ < player_tokens::kControlsHideMs);
 
-    if (visible != was_controls_visible_) {
-        was_controls_visible_ = visible;
-        if (center_play_) ui.focus(center_play_);
-    }
-
     timeline_->seek_bar().set_active(visible && !sidebar_open);
     hud_alpha_.target = visible ? 1.0f : 0.0f;
     hud_alpha_.step(dt);
     hud_->set_opacity(hud_alpha_.value);
     hud_->set_translation({0.0f, (1.0f - hud_alpha_.value) * player_tokens::kControlsHideShiftY});
     hud_->set_visible(hud_alpha_.value > 0.02f);
+
+    if (visible != was_controls_visible_) {
+        was_controls_visible_ = visible;
+        if (visible && center_play_ && center_row_->visible()) {
+            ui.focus(center_play_);
+            WNK_LOGD(kCat, "player update: controls visible -> focused center_play_");
+        }
+    }
 
     // Shared backdrop frost scrim
     scrim_alpha_.target = sidebar_open ? 1.0f : 0.0f;
@@ -1239,6 +1263,10 @@ void PlayerScreen::open_sources(Ui &ui) {
         auto &b = list.add<PillButton>(text, i == current_ ? "check" : "", PillButton::Style::Glass, [this, dlg, i](Ui &u) {
             dlg->dismiss(u);
             if (player::playable(links_[i])) {
+                if (controller_ && position_us_ > 0) {
+                    pending_seek_us_ = position_us_;
+                    pending_was_paused_ = (controller_->state() == PlayState::Paused);
+                }
                 errored_.erase(i);
                 started_ = true;
                 play_link(u, i);

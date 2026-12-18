@@ -2,13 +2,20 @@
 #include "ui/screens/extensions_screen.hpp"
 
 #include "core/guard.hpp"
+#include "plugins/plugin_data.hpp"
 #include "plugins/settings_support.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/widgets/glass.hpp"
 #include "ui/widgets/glass_dialog.hpp"
 #include "ui/widgets/glow_controls.hpp"
 #include "ui/widgets/pill_button.hpp"
 
 #include "wnk/log.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <set>
 
 namespace csweb::ui {
 
@@ -286,7 +293,191 @@ void RepositoryScreen::rebuild() {
     }
 }
 
+namespace {
+std::string streamplay_prefs_path(app::Services &s) {
+    return s.plugin_data ? (s.plugin_data->dir() + "/shared_prefs/StreamPlay.json") : std::string();
+}
+
+nlohmann::json read_tagged_prefs(const std::string &path) {
+    std::ifstream in(path);
+    if (!in.is_open()) return nlohmann::json::object();
+    nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+    return j.is_object() ? j : nlohmann::json::object();
+}
+
+bool write_tagged_prefs(const std::string &path, const nlohmann::json &j) {
+    if (path.empty()) return false;
+    std::ofstream out(path, std::ios::trunc);
+    if (!out.is_open()) return false;
+    out << j.dump();
+    return out.good();
+}
+
+class StreamPlayPillField : public GlowTextField {
+ public:
+    explicit StreamPlayPillField(std::string ph) : GlowTextField(std::move(ph)) {
+        set_chromeless(true);
+        set_width(Dim::fill());
+        set_height(Dim::fixed(58.0f));
+        set_padding({28.0f, 12.0f, 28.0f, 12.0f});
+    }
+
+ protected:
+    void draw(Ui &ui) override {
+        const wnk::Rect f = frame();
+        const float rad = f.h * 0.5f;
+        auto &r = ui.renderer();
+        r.fill_rect(f, ui.fade(theme::kGlass), rad);
+        surface_.draw(ui, f, rad, glass::panel_style(), ui.alpha(), {}, glass::scroll_shift(*this));
+        r.stroke_rect(f, ui.fade(ui.is_focused(this) ? theme::Color::hex(0xFFFFFFFF) : theme::Color::hex(0xFFFFFF55)),
+                      ui.is_focused(this) ? 2.5f : 1.5f, rad);
+        GlowTextField::draw(ui);
+    }
+
+ private:
+    glass::Surface surface_;
+};
+
+void open_streamplay_settings(Ui &ui, app::Services &s, const plugins::InstalledPlugin &p) {
+    const std::string prefs_path = streamplay_prefs_path(s);
+    const std::vector<std::string> all_apis{"StreamPlay", "StreamPlay-Lite", "StreamPlay-Anime"};
+
+    auto load_state = [prefs_path, &all_apis](std::set<std::string> &enabled, std::string &token) {
+        enabled.clear();
+        token.clear();
+        const nlohmann::json j = read_tagged_prefs(prefs_path);
+        if (j.contains("enabled_plugins_saved") && j["enabled_plugins_saved"].is_object() &&
+            j["enabled_plugins_saved"].contains("v") && j["enabled_plugins_saved"]["v"].is_array()) {
+            for (const auto &v : j["enabled_plugins_saved"]["v"]) {
+                if (v.is_string()) enabled.insert(v.get<std::string>());
+            }
+        } else {
+            for (const auto &a : all_apis) enabled.insert(a);
+        }
+        if (j.contains("token") && j["token"].is_object() && j["token"].contains("v") && j["token"]["v"].is_string()) {
+            token = j["token"]["v"].get<std::string>();
+        }
+    };
+
+    std::set<std::string> enabled;
+    std::string token;
+    load_state(enabled, token);
+
+    std::string tok_label = "Not set";
+    if (!token.empty()) {
+        const std::string tail = token.size() > 4 ? token.substr(token.size() - 4) : token;
+        tok_label = "Set (••••" + tail + ")";
+    }
+
+    auto d = std::make_unique<GlassDialog>(
+        "StreamPlay settings",
+        "Saved to StreamPlay SharedPreferences. (WebView Google login is unavailable on TV; enter ui= token directly.)");
+    Dialog *dlg = d.get();
+
+    PillButton &prov_btn = d->body().add<PillButton>(
+        "Enabled providers: " + std::to_string(enabled.size()) + " / " + std::to_string(all_apis.size()),
+        "chevron-right", PillButton::Style::Glass,
+        [&s, p, prefs_path, all_apis, dlg](Ui &u) {
+            dlg->dismiss(u);
+            auto cur = std::make_shared<std::set<std::string>>();
+            std::string dummy_tok;
+            const nlohmann::json j = read_tagged_prefs(prefs_path);
+            if (j.contains("enabled_plugins_saved") && j["enabled_plugins_saved"].is_object() &&
+                j["enabled_plugins_saved"].contains("v") && j["enabled_plugins_saved"]["v"].is_array()) {
+                for (const auto &v : j["enabled_plugins_saved"]["v"]) {
+                    if (v.is_string()) cur->insert(v.get<std::string>());
+                }
+            } else {
+                for (const auto &a : all_apis) cur->insert(a);
+            }
+            auto pd = std::make_unique<GlassDialog>("Enabled providers", "Choose which StreamPlay providers are active.");
+            Dialog *pdlg = pd.get();
+            for (const auto &api_name : all_apis) {
+                const bool on = cur->count(api_name) > 0;
+                auto &b = pd->body().add<PillButton>(api_name, on ? "check" : "", PillButton::Style::Glass,
+                                                     [](Ui &) {}, 56);
+                b.set_outline_style(true, on);
+                PillButton *bp = &b;
+                b.set_on_click([cur, api_name, bp](Ui &) {
+                    if (cur->count(api_name)) {
+                        if (cur->size() <= 1) return;  // at least one must remain enabled
+                        cur->erase(api_name);
+                    } else {
+                        cur->insert(api_name);
+                    }
+                    const bool now_on = cur->count(api_name) > 0;
+                    bp->set_icon(now_on ? "check" : "");
+                    bp->set_outline_style(true, now_on);
+                });
+            }
+            PillButton &back_b = pd->add_outline_button("Cancel", [&s, p](Ui &v) { open_streamplay_settings(v, s, p); }, false);
+            pd->add_outline_button("Save", [&s, p, prefs_path, cur, pdlg](Ui &v) {
+                nlohmann::json jw = read_tagged_prefs(prefs_path);
+                nlohmann::json arr = nlohmann::json::array();
+                for (const auto &x : *cur) arr.push_back(x);
+                jw["enabled_plugins_saved"] = {{"t", "set"}, {"v", arr}};
+                write_tagged_prefs(prefs_path, jw);
+                if (s.plugin_data) s.plugin_data->save_now();
+                s.plugins->reload(p.id);
+                pdlg->dismiss(v);
+                v.toast("StreamPlay providers saved. Reloading plugin…");
+            }, true);
+            u.show_dialog(std::move(pd));
+            u.focus(&back_b);
+        },
+        58);
+    prov_btn.set_outline_style(true, false);
+
+    PillButton &tok_btn = d->body().add<PillButton>(
+        "FebBox token: " + tok_label, "chevron-right", PillButton::Style::Glass,
+        [&s, p, prefs_path, token, dlg](Ui &u) {
+            dlg->dismiss(u);
+            auto td = std::make_unique<GlassDialog>("FebBox token", "Paste your FebBox ui= cookie token.");
+            Dialog *tdlg = td.get();
+            auto &tf = td->body().add<StreamPlayPillField>("ui=... token");
+            tf.set_text(token);
+            TextField *tfp = &tf;
+            PillButton &cancel = td->add_outline_button("Cancel", [&s, p](Ui &v) { open_streamplay_settings(v, s, p); }, false);
+            td->add_outline_button("Clear", [&s, p, prefs_path, tdlg](Ui &v) {
+                nlohmann::json jw = read_tagged_prefs(prefs_path);
+                jw.erase("token");
+                write_tagged_prefs(prefs_path, jw);
+                if (s.plugin_data) s.plugin_data->save_now();
+                s.plugins->reload(p.id);
+                tdlg->dismiss(v);
+                v.toast("Token cleared.");
+            }, false);
+            td->add_outline_button("Save", [&s, p, prefs_path, tfp, tdlg](Ui &v) {
+                std::string val = tfp->text();
+                while (!val.empty() && std::isspace(static_cast<unsigned char>(val.front()))) val.erase(val.begin());
+                while (!val.empty() && std::isspace(static_cast<unsigned char>(val.back()))) val.pop_back();
+                if (!val.empty() && val.rfind("ui=", 0) != 0) val = "ui=" + val;
+                nlohmann::json jw = read_tagged_prefs(prefs_path);
+                if (val.empty()) jw.erase("token");
+                else jw["token"] = {{"t", "s"}, {"v", val}};
+                write_tagged_prefs(prefs_path, jw);
+                if (s.plugin_data) s.plugin_data->save_now();
+                s.plugins->reload(p.id);
+                tdlg->dismiss(v);
+                v.toast("Token saved. Reloading plugin…");
+            }, true);
+            u.show_dialog(std::move(td));
+            u.focus(&cancel);
+        },
+        58);
+    tok_btn.set_outline_style(true, false);
+
+    PillButton &close_b = d->add_outline_button("Close", [](Ui &) {}, false);
+    ui.show_dialog(std::move(d));
+    ui.focus(&close_b);
+}
+}  // namespace
+
 void RepositoryScreen::open_settings(Ui &ui, const plugins::InstalledPlugin &p) {
+    if (p.internal_name == "StreamPlay" || p.id.find("StreamPlay") != std::string::npos) {
+        open_streamplay_settings(ui, s_, p);
+        return;
+    }
     // Plugin.openSettings runs in the runtime; its dialogs reach PluginDialogHost. When it ends the
     // plugin is loaded again so what it saved takes effect.
     auto opened = std::make_shared<bool>(false);

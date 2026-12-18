@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/screens/details_screen.hpp"
 
+#include "net/tmdb_service.hpp"
+
 #include "core/guard.hpp"
 #include "settings/preferences.hpp"
 #include "ui/theme/home_tokens.hpp"
@@ -1909,6 +1911,35 @@ void DetailsScreen::show(Ui &ui) {
                           : !d.poster_url.empty()     ? d.poster_url
                                                       : item_.poster_url;
     backdrop_->set_url(art);
+
+    if (net::TmdbService::is_enabled_for(s_.settings, provider_) && !d.name.empty()) {
+        const std::string tkey = provider_ + "|" + item_.url;
+        if (tmdb_applied_key_ != tkey) {
+            tmdb_applied_key_ = tkey;
+            runtime::SearchResult q_item = item_;
+            if (q_item.name.empty()) q_item.name = d.name;
+            if (q_item.year <= 0 && d.year > 0) q_item.year = d.year;
+            net::TmdbService::shared().resolve(
+                s_.http, s_.settings, nullptr, provider_, q_item, is_movie_, life_.weak(),
+                [this, tkey](std::optional<runtime::Details> td) {
+                    if (!td) return;
+                    if (!td->background_url.empty()) details_.background_url = td->background_url;
+                    if (!td->poster_url.empty()) details_.poster_url = td->poster_url;
+                    if (!td->logo_url.empty()) details_.logo_url = td->logo_url;
+                    if (!td->plot.empty()) details_.plot = td->plot;
+                    if (!td->tags.empty()) details_.tags = td->tags;
+                    if (td->duration > 0) details_.duration = td->duration;
+                    if (!td->score.empty()) details_.score = td->score;
+                    if (td->year > 0) details_.year = td->year;
+                    if (!td->actors.empty()) details_.actors = td->actors;
+                    WNK_LOGI(kCat, "tmdb applied to details: provider=%s title='%s' bg=%d logo=%d actors=%zu",
+                             provider_.c_str(), details_.name.c_str(),
+                             details_.background_url.empty() ? 0 : 1, details_.logo_url.empty() ? 0 : 1,
+                             details_.actors.size());
+                    if (Ui *u = this->ui()) show(*u);
+                });
+        }
+    }
 
     // Build episode groups ONLY when not a movie
     groups_.clear();

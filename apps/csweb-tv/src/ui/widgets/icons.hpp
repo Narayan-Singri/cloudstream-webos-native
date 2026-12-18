@@ -9,6 +9,7 @@
 // a millisecond) and keeps the texture for every IconView of that icon and size.
 #pragma once
 
+#include "wnk/render/color.hpp"
 #include "wnk/ui/view.hpp"
 
 #include <string>
@@ -24,6 +25,16 @@ std::string asset_url(const std::string &path);
 class IconView : public wnk::ui::View {
  public:
     explicit IconView(std::string url);
+    void set_url(std::string url) {
+        if (url_ == url) return;
+        url_ = std::move(url);
+        invalidate();
+    }
+    void set_tint(wnk::render::Color tint) {
+        if (tint_.r == tint.r && tint_.g == tint.g && tint_.b == tint.b && tint_.a == tint.a) return;
+        tint_ = tint;
+        invalidate();
+    }
     const std::string &url() const { return url_; }
 
  protected:
@@ -31,6 +42,7 @@ class IconView : public wnk::ui::View {
 
  private:
     std::string url_;
+    wnk::render::Color tint_ = wnk::render::kWhite;
 };
 
 }  // namespace csweb::ui

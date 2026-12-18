@@ -133,6 +133,7 @@ class DetailsScreen : public wnk::ui::Screen {
     bool waiting_plugins_ = false;
     bool runtime_retried_ = false;
     bool summary_shown_ = false;
+    std::string tmdb_applied_key_;
     std::optional<size_t> pending_range_focus_;
     double load_start_ms_ = 0.0;
     wnk::async::Lifetime life_;

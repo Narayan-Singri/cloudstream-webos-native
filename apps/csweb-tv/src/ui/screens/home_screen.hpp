@@ -12,6 +12,7 @@
 #include <deque>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -93,6 +94,7 @@ class HomeScreen : public wnk::ui::Screen {
     std::vector<runtime::RuntimeClient::RequestId> requests_;
     std::vector<runtime::SearchResult> hero_pool_;
     std::unordered_map<std::string, runtime::Details> hero_details_cache_;
+    std::set<std::string> tmdb_hero_done_;
     uint64_t hero_req_token_ = 0;
     int last_profile_key_ = -1;
     size_t hero_index_ = 0;

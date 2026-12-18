@@ -74,6 +74,7 @@ add_library(csweb_core STATIC
         src/runtime/runtime_types.cpp
         src/search/suggestions.cpp
         src/net/proxy_pool.cpp
+        src/net/tmdb_service.cpp
         src/torrent/torrent_service.cpp)
 target_include_directories(csweb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(csweb_core SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/third_party")

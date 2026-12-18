@@ -2,8 +2,10 @@
 #include "ui/screens/settings_screen.hpp"
 
 #include "core/app_update.hpp"
+#include "core/guard.hpp"
 #include "runtime/network_settings.hpp"
 #include "net/proxy_pool.hpp"
+#include "net/tmdb_service.hpp"
 #include "settings/preferences.hpp"
 #include "settings/proxy_rules.hpp"
 #include "ui/dialogs/clear_watch_history.hpp"
@@ -152,6 +154,234 @@ std::string url_login(const std::string &user, const std::string &password) {
 }
 
 using PreviewFn = std::function<void(const std::string &icon, const std::string &desc)>;
+class TmdbInlineIconBtn : public View {
+ public:
+    TmdbInlineIconBtn(std::string icon, std::string label, ClickHandler on_click)
+        : on_click_(std::move(on_click)) {
+        set_focusable(true);
+        set_focus_ring(false);
+        accessible_label = std::move(label);
+        icon_ = &add<IconView>(icon_url(icon));
+    }
+
+    void set_icon(const std::string &icon) { icon_->set_url(icon_url(icon)); }
+    void set_icon_color(theme::Color c) { icon_->set_tint(c); }
+
+ protected:
+    wnk::Size measure_content(Ui &, wnk::Size) override { return {28.0f, 28.0f}; }
+
+    bool on_action(Ui &ui, const wnk::input::ActionEvent &e) override {
+        if (e.action == wnk::input::Action::Confirm && e.phase == wnk::input::Phase::Press) {
+            if (on_click_) on_click_(ui);
+            return true;
+        }
+        return false;
+    }
+
+    void layout_content(Ui &ui, const wnk::Rect &c) override {
+        icon_->layout(ui, {c.x + 3.0f, c.y + 3.0f, c.w - 6.0f, c.h - 6.0f});
+    }
+
+    void update(Ui &ui, float dt) override {
+        View::update(ui, dt);
+        focus_t_ += ((ui.is_focused(this) ? 1.0f : 0.0f) - focus_t_) * std::min(1.0f, dt / 0.14f);
+    }
+
+    void draw(Ui &ui) override {
+        if (focus_t_ > 0.02f) {
+            const wnk::Rect f = frame();
+            ui.renderer().stroke_rect(f, ui.fade(theme::Color::hex(0xFFFFFFFF).with_alpha(0.85f * focus_t_)), 1.5f,
+                                      f.h * 0.5f);
+        }
+        View::draw(ui);
+    }
+
+ private:
+    ClickHandler on_click_;
+    IconView *icon_ = nullptr;
+    float focus_t_ = 0.0f;
+};
+
+class SettingsTmdbIslandRow : public View {
+ public:
+    SettingsTmdbIslandRow(bool initial_on, std::string key, std::function<void(Ui &, bool)> on_toggle,
+                          std::function<void(Ui &)> on_edit, PreviewFn on_preview)
+        : on_(initial_on), key_(std::move(key)), on_toggle_(std::move(on_toggle)), on_edit_(std::move(on_edit)),
+          on_preview_(std::move(on_preview)) {
+        set_focusable(true);
+        set_focus_ring(false);
+        set_width(Dim::fill());
+        accessible_label = "Load posters using the TMDB API";
+        toggle_ = &add<IosToggle>(initial_on, [this](Ui &u, bool on) {
+            on_ = on;
+            if (on_toggle_) on_toggle_(u, on);
+        });
+        toggle_->set_focusable(false);
+        toggle_->set_show_focus_ring(false);
+
+        eye_ = &add<TmdbInlineIconBtn>("eye", "Show", [this](Ui &) {
+            unmasked_ = !unmasked_;
+            eye_->set_icon(unmasked_ ? "eye-off" : "eye");
+            eye_->accessible_label = unmasked_ ? "Hide" : "Show";
+            invalidate();
+        });
+
+        edit_ = &add<TmdbInlineIconBtn>("pencil", "Edit", [this](Ui &u) {
+            if (on_edit_) on_edit_(u);
+        });
+    }
+
+    void set_state(bool on, const std::string &key) {
+        on_ = on;
+        key_ = key;
+        toggle_->set_value(on);
+        const bool show_sub = on_ && !key_.empty();
+        eye_->set_visible(show_sub);
+        edit_->set_visible(show_sub);
+        invalidate();
+    }
+
+ protected:
+    wnk::Size measure_content(Ui &, wnk::Size available) override {
+        const bool show_sub = on_ && !key_.empty();
+        return {available.w > 0.0f ? available.w : kRightColW, show_sub ? 94.0f : kPillH};
+    }
+
+    bool on_action(Ui &ui, const wnk::input::ActionEvent &e) override {
+        if (e.phase == wnk::input::Phase::Release) return false;
+        if (e.action == wnk::input::Action::Confirm && ui.is_focused(this)) {
+            toggle_->toggle(ui);
+            return true;
+        }
+        if (on_ && !key_.empty()) {
+            if (e.action == wnk::input::Action::Right) {
+                if (ui.is_focused(this)) { ui.focus(eye_); return true; }
+                if (ui.is_focused(eye_)) { ui.focus(edit_); return true; }
+            } else if (e.action == wnk::input::Action::Left) {
+                if (ui.is_focused(edit_)) { ui.focus(eye_); return true; }
+                if (ui.is_focused(eye_)) { ui.focus(this); return true; }
+            }
+        }
+        return false;
+    }
+
+    void on_focus_changed(Ui &ui, bool focused) override {
+        View::on_focus_changed(ui, focused);
+        if (focused && on_preview_) {
+            on_preview_("preview-poster",
+                        "Loads high-quality posters with formatted titles, plus cast and other info from TMDB, on the "
+                        "Home hero and the details page.\n* You need to add your own TMDB API key to use this.");
+        }
+    }
+
+    void layout_content(Ui &ui, const wnk::Rect &c) override {
+        const wnk::Size ts = toggle_->measure(ui, {c.w, kPillH});
+        toggle_->layout(ui, {c.right() - kPillPadX - ts.w + 4.0f, c.y + (kPillH - ts.h) * 0.5f, ts.w, ts.h});
+        const bool show_sub = on_ && !key_.empty();
+        eye_->set_visible(show_sub);
+        edit_->set_visible(show_sub);
+        if (show_sub) {
+            const float tx = c.x + kPillPadX;
+            const wnk::render::TextStyle ks{ui.theme().regular, 19.0f, theme::kTextSecondary};
+            const std::string disp = "API key: " + (unmasked_ ? key_ : net::TmdbService::mask_key(key_));
+            const float max_kw = std::max(80.0f, c.w - kPillPadX * 2.0f - 80.0f);
+            const float kw = std::min(ui.renderer().measure_text(ks, disp), max_kw);
+            const float by = c.y + kPillH - 4.0f;
+            eye_->layout(ui, {tx + kw + 12.0f, by, 28.0f, 28.0f});
+            edit_->layout(ui, {tx + kw + 12.0f + 28.0f + 8.0f, by, 28.0f, 28.0f});
+        }
+    }
+
+    void update(Ui &ui, float dt) override {
+        View::update(ui, dt);
+        focus_t_ += ((ui.is_focused(this) ? 1.0f : 0.0f) - focus_t_) * std::min(1.0f, dt / 0.16f);
+    }
+
+    void draw(Ui &ui) override {
+        const wnk::Rect base = frame();
+        draw_glass_pill_bg(ui, base, focus_t_);
+        auto &r = ui.renderer();
+        const theme::Color fg = lerp_color(theme::kText, theme::kOnFocus, focus_t_);
+        const wnk::render::TextStyle ts{ui.theme().bold, theme::kLabel, ui.fade(fg)};
+        const float tx = base.x + kPillPadX;
+        const float room = std::max(0.0f, base.right() - kPillPadX - 92.0f - tx);
+        std::string shown = "Load posters using the TMDB API";
+        if (r.measure_text(ts, shown) > room) {
+            const auto lines = Label::wrap(r, ts, shown, room, 1);
+            shown = lines.empty() ? std::string() : lines.front();
+        }
+        const float ty = base.y + (kPillH - r.line_height(ts)) * 0.5f + r.ascent(ts);
+        r.draw_text(ts, {tx, ty}, shown);
+
+        if (on_ && !key_.empty()) {
+            std::string disp = "API key: " + (unmasked_ ? key_ : net::TmdbService::mask_key(key_));
+            const theme::Color kcol = lerp_color(theme::kTextSecondary, theme::kOnFocus, focus_t_);
+            const wnk::render::TextStyle ks{ui.theme().regular, 19.0f, ui.fade(kcol)};
+            const float max_kw = std::max(80.0f, base.w - kPillPadX * 2.0f - 80.0f);
+            if (r.measure_text(ks, disp) > max_kw) {
+                const auto lines = Label::wrap(r, ks, disp, max_kw, 1);
+                disp = lines.empty() ? std::string() : lines.front();
+            }
+            const float kw = std::min(r.measure_text(ks, disp), max_kw);
+            const float ky = base.y + kPillH - 1.0f + r.ascent(ks);
+            r.draw_text(ks, {tx, ky}, disp);
+            r.fill_rect({tx, ky + 2.0f, kw, 1.0f}, ui.fade(kcol.with_alpha(0.55f)));
+            const float by = base.y + kPillH - 4.0f;
+            eye_->layout(ui, {tx + kw + 12.0f, by, 28.0f, 28.0f});
+            edit_->layout(ui, {tx + kw + 12.0f + 28.0f + 8.0f, by, 28.0f, 28.0f});
+            eye_->set_icon_color(kcol);
+            edit_->set_icon_color(kcol);
+        }
+        View::draw(ui);
+    }
+
+ private:
+    bool on_ = false;
+    bool unmasked_ = false;
+    std::string key_;
+    std::function<void(Ui &, bool)> on_toggle_;
+    std::function<void(Ui &)> on_edit_;
+    PreviewFn on_preview_;
+    IosToggle *toggle_ = nullptr;
+    TmdbInlineIconBtn *eye_ = nullptr, *edit_ = nullptr;
+    float focus_t_ = 0.0f;
+};
+
+class ProxyPillTextField : public GlowTextField {
+ public:
+    explicit ProxyPillTextField(std::string placeholder) : GlowTextField(std::move(placeholder)) {
+        set_chromeless(true);
+        set_width(Dim::fill());
+        set_height(Dim::fixed(60.0f));
+        set_padding({28.0f, 12.0f, 28.0f, 12.0f});
+    }
+
+ protected:
+    void update(Ui &ui, float dt) override {
+        GlowTextField::update(ui, dt);
+        const float target = ui.is_focused(this) ? 1.0f : 0.0f;
+        focus_t_ += (target - focus_t_) * std::min(1.0f, dt / 0.22f);
+    }
+
+    void draw(Ui &ui) override {
+        const wnk::Rect base = frame();
+        const float s = 1.0f + 0.015f * focus_t_;
+        const float nw = base.w * s, nh = base.h * (1.0f + 0.10f * focus_t_);
+        const wnk::Rect f{base.x + (base.w - nw) * 0.5f, base.y + (base.h - nh) * 0.5f - 2.0f * focus_t_, nw, nh};
+        const float rad = f.h * 0.5f;
+        auto &r = ui.renderer();
+        r.fill_rect(f, ui.fade(theme::kGlass), rad);
+        surface_.draw(ui, f, rad, glass::panel_style(), ui.alpha(), {}, glass::scroll_shift(*this));
+        r.stroke_rect(f, ui.fade(ui.is_focused(this) ? theme::Color::hex(0xFFFFFFFF) : theme::Color::hex(0xFFFFFF55)),
+                      ui.is_focused(this) ? 2.5f : 1.5f, rad);
+        GlowTextField::draw(ui);
+    }
+
+ private:
+    float focus_t_ = 0.0f;
+    glass::Surface surface_;
+};
+
 }  // namespace
 
 // ====================================================================================================
@@ -1054,7 +1284,7 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
     // SEARCH
     list_->add<SettingsGroupHeader>("Search");
     list_->add<SettingsPillRow>(
-            "Clear search history", "", "preview-gear", "Remove saved search queries for this profile",
+            "Clear search history", "", "preview-search", "Remove saved search queries for this profile",
             [st](Ui &ui) {
                 st->set(settings::kSearchHistory, "[]");
                 ui.toast("Search history cleared.");
@@ -1062,14 +1292,57 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
             on_prev)
         .name = "settings.clear_history";
     list_->add<SettingsToggleRow>(
-            "Search suggestions while typing", st->get_bool(settings::kSearchSuggestions, true), "preview-gear",
+            "Search suggestions while typing", st->get_bool(settings::kSearchSuggestions, true), "preview-search",
             "Show search suggestions while typing",
             [st](Ui &, bool on) { st->set(settings::kSearchSuggestions, on); }, on_prev)
         .name = "settings.search_suggestions";
     list_->add<SettingsPillRow>(
-            "Clear watch history", "Continue Watching", "preview-gear", "Clear Continue Watching entries for this profile",
+            "Clear watch history", "Continue Watching", "preview-search", "Clear Continue Watching entries for this profile",
             [this](Ui &ui) { confirm_clear_watch_history(ui, s_); }, on_prev)
         .name = "settings.clear_watch_history";
+
+    // POSTERS (TMDB)
+    list_->add<SettingsGroupHeader>("Posters");
+    {
+        const bool tmdb_on = st->get_bool(settings::kTmdbEnabled, false);
+        const std::string tmdb_key = st->get_string(settings::kTmdbApiKey, "");
+        auto &isl = list_->add<SettingsTmdbIslandRow>(
+            tmdb_on && !tmdb_key.empty(), tmdb_key,
+            [this, st](Ui &ui, bool on) {
+                const std::string cur_key = st->get_string(settings::kTmdbApiKey, "");
+                if (on) {
+                    if (cur_key.empty()) {
+                        open_tmdb_key_popup(ui, true);
+                    } else {
+                        st->set(settings::kTmdbEnabled, true);
+                        refresh();
+                        net::TmdbService::shared().verify_key(
+                            s_.http, cur_key, life_.weak(),
+                            core::guarded(life_.weak(), [this, st](bool ok, const std::string &, bool net_err) {
+                                if (!ok && !net_err) {
+                                    st->set(settings::kTmdbEnabled, false);
+                                    refresh();
+                                    if (Ui *u = this->ui()) open_tmdb_key_popup(*u, true);
+                                }
+                            }));
+                    }
+                } else {
+                    st->set(settings::kTmdbEnabled, false);
+                    refresh();
+                }
+            },
+            [this](Ui &ui) { open_tmdb_key_popup(ui, false); }, on_prev);
+        isl.name = "settings.tmdb_toggle";
+        tmdb_island_ = &isl;
+
+        tmdb_plugins_ = &list_->add<SettingsPillRow>(
+            "Plugins that use TMDB", "", "preview-puzzle",
+            "Choose which plugins use TMDB for hero posters, title logos and details. Some plugins, like StreamPlay, "
+            "already load TMDB data themselves.",
+            [this](Ui &ui) { choose_tmdb_plugins(ui); }, on_prev);
+        tmdb_plugins_->name = "settings.tmdb_plugins";
+        tmdb_plugins_->set_visible(tmdb_on && !tmdb_key.empty());
+    }
 
     // ABOUT
     list_->add<SettingsGroupHeader>("About");
@@ -1086,6 +1359,8 @@ SettingsScreen::SettingsScreen(app::Services &s) : Screen("Settings"), s_(s) {
     home_->set_color(theme::kTextSecondary);
     runtime_ = &list_->add<Label>("");
     runtime_->set_color(theme::kTextSecondary).set_max_lines(3);
+    auto &tmdb_attr = list_->add<Label>("This product uses the TMDB API but is not endorsed or certified by TMDB.");
+    tmdb_attr.set_color(theme::kTextSecondary).set_max_lines(2);
 
     top_bar_ = &add<TopBar>(*s_.router, app::Router::Tab::Settings);
     picker_ = &add<SettingsPickerDropdown>(*ext);
@@ -1198,6 +1473,108 @@ void SettingsScreen::refresh() {
     }
     runtime_->set_text("Plugin runtime: " + state + " · " + std::to_string(s_.plugins->providers().size()) +
                        " providers loaded");
+    if (tmdb_island_ && tmdb_plugins_) {
+        const bool tmdb_on = s_.settings->get_bool(settings::kTmdbEnabled, false);
+        const std::string tmdb_key = s_.settings->get_string(settings::kTmdbApiKey, "");
+        const bool active = tmdb_on && !tmdb_key.empty();
+        static_cast<SettingsTmdbIslandRow *>(tmdb_island_)->set_state(active, tmdb_key);
+        tmdb_plugins_->set_visible(active);
+        if (active) {
+            std::vector<std::string> all_p;
+            for (const auto &p : s_.plugins->providers()) {
+                if (std::find(all_p.begin(), all_p.end(), p.name) == all_p.end()) all_p.push_back(p.name);
+            }
+            const auto sel = net::TmdbService::selected_plugins(*s_.settings, all_p);
+            if (sel.empty()) tmdb_plugins_->set_value("None");
+            else if (!all_p.empty() && sel.size() >= all_p.size()) tmdb_plugins_->set_value("All");
+            else tmdb_plugins_->set_value(std::to_string(sel.size()) + " selected");
+        }
+        list_->invalidate();
+    }
+}
+
+void SettingsScreen::open_tmdb_key_popup(Ui &ui, bool from_toggle) {
+    const std::string old_key = s_.settings->get_string(settings::kTmdbApiKey, "");
+    auto d = std::make_unique<GlassDialog>("TMDB API key",
+                                           "Enter your TMDB API key (v3 key or v4 read access token).");
+    Dialog *dlg = d.get();
+    d->body().set_gap(12.0f);
+    auto &tf = d->body().add<ProxyPillTextField>("v3 API key or v4 Bearer token");
+    tf.set_text(old_key);
+    auto &err_lbl = d->body().add<Label>("");
+    err_lbl.set_color(theme::Color::hex(0xFF7B7BFF)).set_max_lines(2);
+    err_lbl.set_visible(false);
+    TextField *tfp = &tf;
+    Label *errp = &err_lbl;
+    auto verifying = std::make_shared<bool>(false);
+
+    PillButton &cancel = d->add_outline_button(
+        "Cancel",
+        [this, from_toggle](Ui &) {
+            if (from_toggle) s_.settings->set(settings::kTmdbEnabled, false);
+            refresh();
+        },
+        false);
+    PillButton &save = d->add_outline_button("Save", [](Ui &) {}, true);
+    PillButton *save_ptr = &save;
+    save.set_on_click([this, dlg, tfp, errp, verifying, save_ptr](Ui &) {
+        if (*verifying) return;
+        const std::string candidate = tfp->text();
+        *verifying = true;
+        save_ptr->set_text("Verifying…");
+        errp->set_visible(false);
+        net::TmdbService::shared().verify_key(
+            s_.http, candidate, life_.weak(),
+            core::guarded(life_.weak(), [this, dlg, candidate, errp, verifying, save_ptr](
+                                            bool ok, const std::string &err, bool) {
+                *verifying = false;
+                if (Ui *u = this->ui(); u && u->top_dialog() == dlg) {
+                    save_ptr->set_text("Save");
+                    if (!ok) {
+                        errp->set_text(err);
+                        errp->set_visible(true);
+                        return;
+                    }
+                    s_.settings->set(settings::kTmdbApiKey, candidate);
+                    s_.settings->set(settings::kTmdbEnabled, true);
+                    refresh();
+                    dlg->dismiss(*u);
+                    u->toast("TMDB API key verified and enabled.");
+                }
+            }));
+    });
+    ui.show_dialog(std::move(d));
+    ui.focus(&cancel);
+}
+
+void SettingsScreen::choose_tmdb_plugins(Ui &ui) {
+    std::vector<std::string> names;
+    for (const auto &p : s_.plugins->providers()) {
+        if (std::find(names.begin(), names.end(), p.name) == names.end()) names.push_back(p.name);
+    }
+    if (names.empty()) {
+        ui.toast("No providers loaded.");
+        return;
+    }
+    const std::set<std::string> cur = net::TmdbService::selected_plugins(*s_.settings, names);
+    std::set<size_t> checked_idx;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (cur.count(names[i]) > 0) checked_idx.insert(i);
+    }
+    if (!picker_ || !tmdb_plugins_) return;
+    picker_->open_multi(ui, *tmdb_plugins_, "Plugins that use TMDB",
+                        "Choose which plugins load TMDB posters, logos, and cast on Home hero & Details.",
+                        names, checked_idx, [this, names](const std::set<size_t> &sel) {
+                            std::set<std::string> out;
+                            for (size_t i : sel) out.insert(names[i]);
+                            std::set<std::string> seen =
+                                settings::get_set(*s_.settings, settings::kTmdbPluginsSeen, {});
+                            for (const auto &n : names) seen.insert(n);
+                            settings::put_set(*s_.settings, settings::kTmdbPlugins, out);
+                            settings::put_set(*s_.settings, settings::kTmdbPluginsSeen, seen);
+                            s_.settings->set(settings::kTmdbPluginsInit, true);
+                            refresh();
+                        });
 }
 
 void SettingsScreen::choose_languages(Ui &ui) {
@@ -1296,42 +1673,6 @@ void SettingsScreen::open_proxy_rule(Ui &ui, const std::string &provider) {
     ui.show_dialog(std::move(d));
     ui.focus(&cancel);
 }
-
-// Pill-shaped input matching SearchBarContainer's glass::panel_style()
-class ProxyPillTextField : public GlowTextField {
- public:
-    explicit ProxyPillTextField(std::string placeholder) : GlowTextField(std::move(placeholder)) {
-        set_chromeless(true);
-        set_width(Dim::fill());
-        set_height(Dim::fixed(60.0f));
-        set_padding({28.0f, 12.0f, 28.0f, 12.0f});
-    }
-
- protected:
-    void update(Ui &ui, float dt) override {
-        GlowTextField::update(ui, dt);
-        const float target = ui.is_focused(this) ? 1.0f : 0.0f;
-        focus_t_ += (target - focus_t_) * std::min(1.0f, dt / 0.22f);
-    }
-
-    void draw(Ui &ui) override {
-        const wnk::Rect base = frame();
-        const float s = 1.0f + 0.015f * focus_t_;
-        const float nw = base.w * s, nh = base.h * (1.0f + 0.10f * focus_t_);
-        const wnk::Rect f{base.x + (base.w - nw) * 0.5f, base.y + (base.h - nh) * 0.5f - 2.0f * focus_t_, nw, nh};
-        const float rad = f.h * 0.5f;
-        auto &r = ui.renderer();
-        r.fill_rect(f, ui.fade(theme::kGlass), rad);
-        surface_.draw(ui, f, rad, glass::panel_style(), ui.alpha(), {}, glass::scroll_shift(*this));
-        r.stroke_rect(f, ui.fade(ui.is_focused(this) ? theme::Color::hex(0xFFFFFFFF) : theme::Color::hex(0xFFFFFF55)),
-                      ui.is_focused(this) ? 2.5f : 1.5f, rad);
-        GlowTextField::draw(ui);
-    }
-
- private:
-    float focus_t_ = 0.0f;
-    glass::Surface surface_;
-};
 
 void SettingsScreen::open_personal_proxy(Ui &ui, const std::string &provider, const settings::ProxyRule &cur) {
     auto d = std::make_unique<GlassDialog>(provider + ": my proxy",

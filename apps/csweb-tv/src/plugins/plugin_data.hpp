@@ -22,6 +22,7 @@ class PluginDataStore {
     void restore();                          // blocking, before the runtime starts
     void save(wnk::async::WorkerPool &pool);  // on a worker
     void save_now();                         // blocking (on_stop)
+    const std::string &dir() const { return dir_; }
 
  private:
     struct Shared {

@@ -41,6 +41,8 @@ class SettingsScreen : public wnk::ui::Screen {
     void open_proxies(wnk::ui::Ui &ui, const std::string &focus = {});
     void open_proxy_rule(wnk::ui::Ui &ui, const std::string &provider);
     void open_personal_proxy(wnk::ui::Ui &ui, const std::string &provider, const settings::ProxyRule &cur);
+    void open_tmdb_key_popup(wnk::ui::Ui &ui, bool from_toggle);
+    void choose_tmdb_plugins(wnk::ui::Ui &ui);
     // About → Check for updates (issue #59): the latest release's manifest for this build.
     void check_for_updates(wnk::ui::Ui &ui);
     app::Services &s_;
@@ -52,7 +54,8 @@ class SettingsScreen : public wnk::ui::Screen {
     SettingsPickerDropdown *picker_ = nullptr;
     wnk::ui::Label *runtime_ = nullptr, *home_ = nullptr;
     SettingsPillRow *langs_ = nullptr, *media_ = nullptr, *profiles_ = nullptr, *proxies_ = nullptr,
-                    *app_icon_ = nullptr, *update_ = nullptr;
+                    *tmdb_plugins_ = nullptr, *app_icon_ = nullptr, *update_ = nullptr;
+    wnk::ui::View *tmdb_island_ = nullptr;
     wnk::ui::View *first_ = nullptr;
     bool shown_ = false;
     bool checking_ = false;

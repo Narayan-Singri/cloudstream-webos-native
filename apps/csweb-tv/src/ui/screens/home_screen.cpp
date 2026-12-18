@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/screens/home_screen.hpp"
 
+#include "net/tmdb_service.hpp"
 #include "ui/theme/top10_digits.hpp"
 
 #include "core/guard.hpp"
@@ -411,7 +412,7 @@ wnk::render::TextureId rank_outline_tex(wnk::render::Renderer &r, size_t rank, i
     const float scale = static_cast<float>(h - 10);
     const float pad_x = 6.0f;
     const float pad_y = 5.0f;
-    const float tracking = 0.01f;
+    const float tracking = 0.0f;  // AtkinsonHyperlegible-Bold side-bearings give ~4% visual gap
     float total_adv = 0.0f;
     for (size_t di = 0; di < text.size(); ++di) {
         total_adv += top10_digits::glyph(text[di]).advance;
@@ -535,12 +536,13 @@ class Top10Card : public View {
         if (tex != wnk::render::kNoTexture && tw > 0 && th > 0) {
             const wnk::Rect c = frame();
             const wnk::Rect pf = poster_->frame();
-            const float target_h = pf.h * 0.56f;
+            const float poster_img_h = theme::kPosterH;
+            const float target_h = poster_img_h * 0.48f;
             const float target_w = target_h * (static_cast<float>(tw) / static_cast<float>(th));
             const float last_digit_w = target_w * last_frac;
-            const float overlap = std::min(target_w * 0.14f, last_digit_w * 0.32f);
+            const float overlap = last_digit_w * 0.40f;
             const float nx = std::max(c.x, pf.x - target_w + overlap);
-            const wnk::Rect dst{nx, pf.y + pf.h - target_h - 46.0f, target_w, target_h};
+            const wnk::Rect dst{nx, pf.y + poster_img_h - target_h, target_w, target_h};
             const float dt = dark_t_ ? *dark_t_ : 0.0f;
             const uint8_t ch = static_cast<uint8_t>(std::round(255.0f - (255.0f - 17.0f) * dt));
             const bool focused = ui.has_focus_within(this);
@@ -984,6 +986,14 @@ void HomeScreen::on_show(Ui &ui) {
     shown_ = true;
     HeroBackdropService::shared().check_invariant(ui.now_ms(), "on-show");
     refresh(ui);
+    if (hero_ready_ && hero_index_ < hero_pool_.size()) {
+        const std::string &hurl = hero_pool_[hero_index_].url;
+        if (net::TmdbService::is_enabled_for(s_.settings, provider_)) {
+            if (!tmdb_hero_done_.count(hurl)) load_hero_at(hero_index_);
+        } else {
+            tmdb_hero_done_.clear();
+        }
+    }
     if (ui.top_dialog() == nullptr && (ui.focused() == nullptr || !is_ancestor_of(ui.focused()))) {
         WNK_LOGW(kCat, "home: recovered focus on on_show");
         focus_initial(ui);
@@ -1649,6 +1659,29 @@ void HomeScreen::load_hero_at(size_t index) {
         show_hero(it->second, was_done);
         prefetch_neighbors();
         maybe_finish_loading();
+        if (net::TmdbService::is_enabled_for(s_.settings, provider_) && !tmdb_hero_done_.count(item.url)) {
+            tmdb_hero_done_.insert(item.url);
+            const bool mv = it->second.is_movie(item.type);
+            const std::string prov = provider_;
+            runtime::SearchResult q_item = item;
+            if (q_item.name.empty()) q_item.name = it->second.name;
+            if (q_item.year <= 0 && it->second.year > 0) q_item.year = it->second.year;
+            net::TmdbService::shared().resolve(
+                s_.http, s_.settings, nullptr, prov, q_item, mv, life_.weak(),
+                [this, item, prov, req_tok](std::optional<runtime::Details> td) {
+                    if (!td || prov != provider_ || req_tok != hero_req_token_) return;
+                    auto &dst = hero_details_cache_[item.url];
+                    if (!td->background_url.empty()) dst.background_url = td->background_url;
+                    if (!td->poster_url.empty()) dst.poster_url = td->poster_url;
+                    if (!td->logo_url.empty()) dst.logo_url = td->logo_url;
+                    if (!td->plot.empty()) dst.plot = td->plot;
+                    if (!td->tags.empty()) dst.tags = td->tags;
+                    if (!td->score.empty()) dst.score = td->score;
+                    WNK_LOGI(kCat, "tmdb applied to hero: provider=%s title='%s' bg=%d logo=%d", prov.c_str(),
+                             dst.name.c_str(), dst.background_url.empty() ? 0 : 1, dst.logo_url.empty() ? 0 : 1);
+                    show_hero(dst, false);
+                });
+        }
         return;
     }
 
@@ -1683,6 +1716,29 @@ void HomeScreen::load_hero_at(size_t index) {
                             show_hero(*details, was_done);
                             prefetch_neighbors();
                             maybe_finish_loading();
+                            if (net::TmdbService::is_enabled_for(s_.settings, provider)) {
+                                tmdb_hero_done_.insert(item.url);
+                                const bool mv = details->is_movie(item.type);
+                                runtime::SearchResult q_item = item;
+                                if (q_item.name.empty()) q_item.name = details->name;
+                                if (q_item.year <= 0 && details->year > 0) q_item.year = details->year;
+                                net::TmdbService::shared().resolve(
+                                    s_.http, s_.settings, nullptr, provider, q_item, mv, life_.weak(),
+                                    [this, item, provider, req_tok](std::optional<runtime::Details> td) {
+                                        if (!td || provider != provider_ || req_tok != hero_req_token_) return;
+                                        auto &dst = hero_details_cache_[item.url];
+                                        if (!td->background_url.empty()) dst.background_url = td->background_url;
+                                        if (!td->poster_url.empty()) dst.poster_url = td->poster_url;
+                                        if (!td->logo_url.empty()) dst.logo_url = td->logo_url;
+                                        if (!td->plot.empty()) dst.plot = td->plot;
+                                        if (!td->tags.empty()) dst.tags = td->tags;
+                                        if (!td->score.empty()) dst.score = td->score;
+                                        WNK_LOGI(kCat, "tmdb applied to hero: provider=%s title='%s' bg=%d logo=%d",
+                                                 provider.c_str(), dst.name.c_str(),
+                                                 dst.background_url.empty() ? 0 : 1, dst.logo_url.empty() ? 0 : 1);
+                                        show_hero(dst, false);
+                                    });
+                            }
                         }));
 }
 

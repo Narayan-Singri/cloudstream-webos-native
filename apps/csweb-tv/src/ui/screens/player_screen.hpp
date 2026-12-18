@@ -119,6 +119,9 @@ class PlayerScreen : public wnk::ui::Screen {
     bool held_pending_ = false;
     bool ended_pending_ = false;
     bool resumed_ = false;
+    int64_t pending_seek_us_ = -1;
+    bool pending_was_paused_ = false;
+    bool was_busy_ = false;
     double last_save_ms_ = 0;
     int64_t duration_us_ = wnk::media::kNoTime;
     wnk::app::WakeLock screen_on_;
