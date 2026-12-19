@@ -13,7 +13,7 @@ if (CSWEB_LEGACY)
     set(CSWEB_APP_ID org.csweb.tv.legacy)
     set(CSWEB_TITLE "CSWeb TV Legacy")
 endif ()
-set(CSWEB_VERSION 0.11.0 CACHE STRING "App version, three integers (the release workflow sets it)")
+set(CSWEB_VERSION 1.3.3 CACHE STRING "App version, three integers (the release workflow sets it)")
 get_filename_component(_csweb_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 
 # The kit remains pinned and unmodified. Its SDL source build gets this third-party guard, after the

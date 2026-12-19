@@ -21,13 +21,18 @@ class EdgeScrollRail : public wnk::ui::CollectionView {
         }
     }
 
+    void set_cull_margin(float m) { cull_margin_ = m; }
+
  protected:
     void update(wnk::ui::Ui &ui, float dt) override;
+    void draw(wnk::ui::Ui &ui) override;
     void draw_over(wnk::ui::Ui &ui) override;
 
  private:
     float cell_w_ = 0.0f;
     float spacing_ = 28.0f;
+    float cull_margin_ = 360.0f;
+    bool culled_ = false;
     bool edge_scroll_enabled_ = true;
     int hover_side_ = 0;
     double dwell_ms_ = 0.0;

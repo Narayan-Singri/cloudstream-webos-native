@@ -14,6 +14,14 @@ EdgeScrollRail::EdgeScrollRail(wnk::Size cell, float spacing)
     : CollectionView(Axis::Horizontal, 1, cell, spacing), cell_w_(cell.w), spacing_(spacing) {}
 
 void EdgeScrollRail::update(Ui &ui, float dt) {
+    const wnk::Rect sr = screen_rect();
+    const bool focused_here = is_ancestor_of(ui.focused()) || ui.is_focused(this);
+    culled_ = !focused_here && (sr.bottom() < -cull_margin_ || sr.y > 1080.0f + cull_margin_);
+    if (culled_) {
+        hover_side_ = 0;
+        dwell_ms_ = 0.0;
+        return;
+    }
     CollectionView::update(ui, dt);
     if (!edge_scroll_enabled_ || count() <= 1 || !visible() || ui.top_dialog() != nullptr ||
         ui.text_input_view() != nullptr) {
@@ -21,7 +29,6 @@ void EdgeScrollRail::update(Ui &ui, float dt) {
         dwell_ms_ = 0.0;
         return;
     }
-    const wnk::Rect sr = screen_rect();
     const float total_w = static_cast<float>(count()) * cell_w_ + static_cast<float>(count() - 1) * spacing_;
     if (sr.w > 0.0f && total_w <= sr.w) {
         hover_side_ = 0;
@@ -62,7 +69,13 @@ void EdgeScrollRail::update(Ui &ui, float dt) {
     }
 }
 
+void EdgeScrollRail::draw(Ui &ui) {
+    if (culled_) return;
+    CollectionView::draw(ui);
+}
+
 void EdgeScrollRail::draw_over(Ui &ui) {
+    if (culled_) return;
     CollectionView::draw_over(ui);
     if (hover_side_ == 0) return;
     const wnk::Rect f = frame();

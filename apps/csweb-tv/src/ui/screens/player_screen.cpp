@@ -445,7 +445,13 @@ void PlayerScreen::load_links() {
         core::guarded(life_.weak(), [this](const nlohmann::json &e) {
             const std::string ev = e.value("event", "");
             if (ev == "link") {
-                links_.push_back(runtime::parse_link(e));
+                runtime::Link nl = runtime::parse_link(e);
+                const std::string cu = core::canonical_http_url(nl.url);
+                const bool dup = !cu.empty() && std::any_of(links_.begin(), links_.end(), [&](const runtime::Link &x) {
+                    return core::canonical_http_url(x.url) == cu;
+                });
+                if (dup) return;
+                links_.push_back(std::move(nl));
                 const auto &l = links_.back();
                 WNK_LOGD(kCat, "link: %s %s %s from %s", l.name.c_str(), runtime::quality_label(l.quality).c_str(),
                          l.link_type.c_str(), host_of(l.url).c_str());
@@ -582,12 +588,16 @@ void PlayerScreen::links_changed() {
 
 void PlayerScreen::start_best(Ui &ui) {
     if (started_) return;
+    const double now = ui.now_ms();
     for (size_t i : player::sort_links(links_, link_preferences())) {
-        if (player::playable(links_[i]) && !errored_.count(i)) {
-            started_ = true;
-            play_link(ui, i);
-            return;
-        }
+        if (!player::playable(links_[i]) || errored_.count(i)) continue;
+        const std::string cu = core::canonical_http_url(links_[i].url);
+        if (!cu.empty() && errored_urls_.count(cu)) continue;
+        const std::string h = host_of(links_[i].url);
+        if (!h.empty() && host_cooldown_until_ms_.count(h) && host_cooldown_until_ms_[h] > now) continue;
+        started_ = true;
+        play_link(ui, i);
+        return;
     }
     if (!loading_) no_links(links_.empty() ? "No links found" : "No playable links found");
 }
@@ -626,7 +636,12 @@ void PlayerScreen::stop_playback() {
 }
 
 void PlayerScreen::play_link(Ui &ui, size_t index) {
+    if (index >= links_.size()) return;
     stop_playback();
+    if (last_good_position_us_ < 0 && !target_.is_trailer && s_.library) {
+        const int64_t start = s_.library->get().start_position_ms(target_.provider, target_.data);
+        if (start > 0) last_good_position_us_ = start * 1000;
+    }
     if (index != proxy_retry_index_) {
         proxy_retry_index_ = index;
         proxy_retries_ = 0;
@@ -691,7 +706,7 @@ settings::ProxyRule PlayerScreen::proxy_rule(const runtime::Link &link) const {
     return settings::proxy_rule_for(*s_.settings, target_.provider);
 }
 
-void PlayerScreen::start_link(Ui &ui, const runtime::Link &link) {
+void PlayerScreen::start_link(Ui &ui, runtime::Link link) {
     const settings::ProxyRule rule = proxy_rule(link);
     if (rule.type == settings::ProxyRule::Type::Personal) {
         open_link(ui, link, rule.url, {});
@@ -736,11 +751,17 @@ void PlayerScreen::start_link(Ui &ui, const runtime::Link &link) {
         });
 }
 
-void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::string &proxy, const std::string &country) {
+void PlayerScreen::open_link(Ui &ui, runtime::Link link, const std::string &proxy, const std::string &country) {
+    link.url = core::canonical_http_url(link.url);
+    if (!link.referer.empty()) link.referer = core::canonical_http_url(link.referer);
+    for (auto &a : link.audio_tracks) {
+        if (!a.url.empty()) a.url = core::canonical_http_url(a.url);
+    }
     proxy_in_use_ = proxy;
     proxy_country_ = country;
     torrent_hash_.clear();
     torrent_info_->set_visible(false);
+    link_open_ms_ = ui.now_ms();
     WNK_LOGI(kCat, "playing link %zu: %s %s (%s)", current_, link.name.c_str(), runtime::quality_label(link.quality).c_str(),
              player::is_adaptive(link) ? "adaptive" : "ffmpeg");
     tracks_.clear();
@@ -782,15 +803,20 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
                 WNK_LOGI(kCat, "player: source switch seeking to %lld s", static_cast<long long>(tgt / 1000000));
                 controller_->seek(tgt);
                 if (pending_was_paused_) controller_->pause();
-                pending_seek_us_ = -1;
+                // Keep pending_seek_us_ intact until playback actually settles past the seek, so an
+                // immediate error/interrupt after Ready does not lose the resume position.
                 pending_was_paused_ = false;
                 resumed_ = true;
             } else if (!resumed_) {
                 resumed_ = true;
-                const int64_t start = s_.library->get().start_position_ms(target_.provider, target_.data);
+                const int64_t start = last_good_position_us_ > 0
+                                          ? last_good_position_us_
+                                          : s_.library->get().start_position_ms(target_.provider, target_.data) * 1000;
                 if (start > 0) {
-                    WNK_LOGI(kCat, "player: resuming at %lld s", static_cast<long long>(start / 1000));
-                    controller_->seek(start * 1000);
+                    last_good_position_us_ = start;
+                    pending_seek_us_ = start;
+                    WNK_LOGI(kCat, "player: resuming at %lld s", static_cast<long long>(start / 1000000));
+                    controller_->seek(start);
                 }
             }
             tracks_ = snap.info.tracks;
@@ -804,6 +830,7 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
                 }
             }
             auto_select_subtitles();
+            auto_select_audio();
         } else if (to == PlayState::Ended) {
             ended_pending_ = true;
         } else if (to == PlayState::Paused) {
@@ -818,10 +845,33 @@ void PlayerScreen::open_link(Ui &ui, const runtime::Link &link, const std::strin
             if (Ui *u = this->ui()) u->toast("Proxy failed; trying another (" + std::to_string(proxy_retries_) + ")", 2500);
         } else if (to == PlayState::Error) {
             errored_.insert(current_);
+            if (current_ < links_.size()) {
+                const std::string cu = core::canonical_http_url(links_[current_].url);
+                if (!cu.empty()) errored_urls_.insert(cu);
+                const std::string h = host_of(links_[current_].url);
+                if (!h.empty()) {
+                    if (error.find("429") != std::string::npos) {
+                        const double now = this->ui() ? this->ui()->now_ms() : 0.0;
+                        host_cooldown_until_ms_[h] = now + 30000.0;
+                        WNK_LOGW(kCat, "player: host %s rate-limited (429); cooling down 30s", h.c_str());
+                    } else if (error.find("403") != std::string::npos) {
+                        host_failures_[h]++;
+                        WNK_LOGW(kCat, "player: host %s returned 403 (failures=%d)", h.c_str(), host_failures_[h]);
+                    }
+                }
+            }
+            if (pending_seek_us_ <= 0) {
+                if (position_us_ > 0 && playback_start_ms_ > 0) pending_seek_us_ = position_us_;
+                else if (last_good_position_us_ > 0) pending_seek_us_ = last_good_position_us_;
+            }
             next_pending_ = true;
             const std::string why = error.empty() ? std::string("playback error") : error;
             const bool personal = !proxy_in_use_.empty() && proxy_country_.empty();
-            if (Ui *u = this->ui()) u->toast((personal ? "This link failed through your proxy: " : "This link failed: ") + why, 3500);
+            if (Ui *u = this->ui()) {
+                u->toast((personal ? "Proxy link failed: " : "Trying another source… (") + why +
+                             (personal ? "" : ")"),
+                         3500);
+            }
         }
     }));
     apply_aspect_mode(aspect_mode_);
@@ -846,12 +896,26 @@ void PlayerScreen::poll_torrent(Ui &ui) {
 
 void PlayerScreen::next_mirror(Ui &ui) {
     const auto order = player::sort_links(links_, link_preferences());
+    const double now = ui.now_ms();
     auto it = std::find(order.begin(), order.end(), current_);
-    for (++it; it < order.end(); ++it) {
-        if (player::playable(links_[*it]) && !errored_.count(*it)) {
-            play_link(ui, *it);
+    auto start = (it == order.end()) ? order.begin() : std::next(it);
+    // First pass: prefer links whose host has not returned 403/429 in this session.
+    for (auto pass = 0; pass < 2; ++pass) {
+        for (auto cur = start; cur < order.end(); ++cur) {
+            const size_t idx = *cur;
+            if (!player::playable(links_[idx]) || errored_.count(idx)) continue;
+            const std::string cu = core::canonical_http_url(links_[idx].url);
+            if (!cu.empty() && errored_urls_.count(cu)) continue;
+            const std::string h = host_of(links_[idx].url);
+            if (pass == 0 && !h.empty()) {
+                if (host_failures_.count(h) && host_failures_[h] > 0) continue;
+                if (host_cooldown_until_ms_.count(h) && host_cooldown_until_ms_[h] > now) continue;
+            }
+            if (pass == 1 && !h.empty() && host_cooldown_until_ms_.count(h) && host_cooldown_until_ms_[h] > now) continue;
+            play_link(ui, idx);
             return;
         }
+        start = order.begin();
     }
     no_links("No more links to try");
 }
@@ -862,6 +926,11 @@ player::LinkPreferences PlayerScreen::link_preferences() const {
     p.prefer_dolby_atmos = settings::prefer_dolby_atmos(*s_.settings);
     p.device_dolby_vision = (s_.device.dolby_vision == true);
     p.device_dolby_atmos = (s_.device.dolby_atmos == true);
+    p.device_uhd = (s_.device.uhd_panel != false);
+    p.device_hdr = (s_.device.hdr != false);
+    p.device_hevc = (s_.device.hevc != false);
+    p.device_dts = (s_.device.dts == true);
+    p.max_height = settings::preferred_max_height(*s_.settings);
     return p;
 }
 
@@ -907,6 +976,13 @@ void PlayerScreen::populate_quality_badges(const runtime::Link &link, const wnk:
         stream_w_ = stream_width;
         stream_h_ = stream_height;
         update_right_buttons_visibility();
+    }
+    if (snap && snap->state >= PlayState::Ready && controller_) {
+        const char *bname = controller_->backend_name();
+        if (bname && std::strcmp(bname, "ndl-v2") == 0) {
+            dv_profile = -1;
+            transfer = 0;
+        }
     }
     auto info = player::detect_quality_info(link, has_stream_metadata, stream_width, stream_height, dv_profile, transfer, atmos);
     if (info.resolution == detected_quality_.resolution &&
@@ -1125,14 +1201,34 @@ void PlayerScreen::update(Ui &ui, float dt) {
     dialog_was_open_ = dialog_open;
 
     const PlaybackSnapshot s = controller_->snapshot();
+    if (playback_start_ms_ == 0 && link_open_ms_ > 0 && torrent_hash_.empty() && !next_pending_ && !retry_pending_ &&
+        !held_pending_ && s.state == PlayState::Opening && ui.now_ms() - link_open_ms_ > 12000.0) {
+        WNK_LOGW(kCat, "player: link %zu stalled at start (>12s); trying another source", current_);
+        errored_.insert(current_);
+        if (current_ < links_.size()) {
+            const std::string cu = core::canonical_http_url(links_[current_].url);
+            if (!cu.empty()) errored_urls_.insert(cu);
+        }
+        if (pending_seek_us_ <= 0 && last_good_position_us_ > 0) pending_seek_us_ = last_good_position_us_;
+        ui.toast("Trying another source…", 2500);
+        next_mirror(ui);
+        return;
+    }
     position_us_ = s.position_us;
     if (s.duration_us > 0) duration_us_ = s.duration_us;
     if (s.state == PlayState::Playing) {
         if (playback_start_ms_ == 0) playback_start_ms_ = ui.now_ms();
+        if (pending_seek_us_ > 0 &&
+            (s.position_us >= pending_seek_us_ - 30000000 || ui.now_ms() - playback_start_ms_ > 5000.0)) {
+            pending_seek_us_ = -1;
+        }
+        if (s.position_us > 0 && pending_seek_us_ <= 0) last_good_position_us_ = s.position_us;
         if (ui.now_ms() - last_save_ms_ > 10000) {
             last_save_ms_ = ui.now_ms();
             save_position();
         }
+    } else if (s.state == PlayState::Paused && s.position_us > 0 && pending_seek_us_ <= 0) {
+        last_good_position_us_ = s.position_us;
     }
     if (current_ < links_.size() && (detected_quality_.resolution.empty() || (s.format.video && s.format.video->width > 0))) {
         populate_quality_badges(links_[current_], &s);
@@ -1389,6 +1485,43 @@ void PlayerScreen::auto_select_subtitles() {
     }
 }
 
+void PlayerScreen::auto_select_audio() {
+    if (!controller_) return;
+    int best_idx = -1;
+    int best_score = -100000;
+    size_t audio_count = 0;
+    const std::string pref_lang = settings::subtitle_language(*s_.settings);
+    const bool allow_dts = (s_.device.dts == true);
+    const bool allow_atmos = (s_.device.dolby_atmos == true);
+    for (const TrackInfo &t : tracks_) {
+        if (t.type != TrackType::Audio) continue;
+        ++audio_count;
+        int sc = 0;
+        if (!t.decodable && !t.ac3_encodable) sc -= 500;
+        const std::string lbl = t.codec_label + " " + t.title;
+        const bool is_dts = lbl.find("dts") != std::string::npos || lbl.find("DTS") != std::string::npos;
+        if (is_dts && !allow_dts) sc -= 300;
+        if (!pref_lang.empty() &&
+            (settings::subtitle_matches(t.language, pref_lang) || settings::subtitle_matches(t.title, pref_lang))) {
+            sc += 1000;
+        }
+        sc += std::clamp(t.channels, 0, 8) * 10;
+        if (t.codec == CodecId::Eac3 && allow_atmos) sc += 5;
+        if (t.is_default) sc += 3;
+        if (sc > best_score) {
+            best_score = sc;
+            best_idx = t.index;
+        }
+    }
+    if (audio_count > 1 && best_idx >= 0) {
+        const auto snap = controller_->snapshot();
+        if (snap.audio_track != best_idx) {
+            WNK_LOGI(kCat, "audio: auto-selecting track %d (score=%d of %zu tracks)", best_idx, best_score, audio_count);
+            controller_->set_audio_track(best_idx);
+        }
+    }
+}
+
 void PlayerScreen::open_subtitle_delay(Ui &ui) {
     auto d = std::make_unique<GlassDialog>("Subtitle sync", "Left and Right move the subtitles by a tenth of a second: positive shows them later, negative earlier.");
     d->set_player_style(true);
@@ -1438,7 +1571,11 @@ void PlayerScreen::open_audio(Ui &ui) {
 
 void PlayerScreen::save_position() {
     if (target_.is_trailer) return;
-    if (!started_ || position_us_ == kNoTime || duration_us_ == kNoTime || duration_us_ <= 0 || position_us_ < 0) return;
+    if (!started_ || playback_start_ms_ == 0 || position_us_ == kNoTime || duration_us_ == kNoTime ||
+        duration_us_ <= 0 || position_us_ < 0) {
+        return;
+    }
+    if (position_us_ == 0 && last_good_position_us_ > 0) return;
     if (target_.show.url.empty()) return;
     library::EpisodeRef cur{target_.data, target_.subtitle, target_.season, target_.episode};
     std::optional<library::EpisodeRef> next;

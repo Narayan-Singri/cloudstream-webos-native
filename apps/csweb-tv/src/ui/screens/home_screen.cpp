@@ -23,6 +23,9 @@
 #include "wnk/log.hpp"
 #include "wnk/ui/ui.hpp"
 
+#include <cstdlib>
+#include <fstream>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -1490,6 +1493,40 @@ void HomeScreen::update(Ui &ui, float dt) {
     if (edge_hint_) edge_hint_->set_side(edge_side_);
 }
 
+namespace {
+bool is_low_perf_tier() {
+    static int cached = -1;
+    if (cached >= 0) return cached != 0;
+    if (const char *env = std::getenv("CSWEB_PERF_TIER")) {
+        if (std::string(env) == "low") {
+            cached = 1;
+            WNK_LOGI("csweb", "perf tier: low (override)");
+            return true;
+        }
+        if (std::string(env) == "normal") {
+            cached = 0;
+            WNK_LOGI("csweb", "perf tier: normal (override)");
+            return false;
+        }
+    }
+    int mem_mb = 0;
+    std::ifstream in("/proc/meminfo");
+    std::string key;
+    long kb = 0;
+    while (in >> key >> kb) {
+        if (key == "MemTotal:") {
+            mem_mb = static_cast<int>(kb / 1024);
+            break;
+        }
+        std::string rest;
+        std::getline(in, rest);
+    }
+    cached = (mem_mb > 0 && mem_mb <= 1650) ? 1 : 0;
+    WNK_LOGI("csweb", "perf tier: %s (ram_mb=%d)", cached ? "low" : "normal", mem_mb);
+    return cached != 0;
+}
+}  // namespace
+
 HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
     for (auto &r : rows_) if (r->name == name) return *r;
     auto row = std::make_unique<Row>();
@@ -1499,6 +1536,7 @@ HomeScreen::Row &HomeScreen::row_for(const std::string &name, bool horizontal) {
     row->header = &rows_box_->add<RowHeader>(name.empty() ? provider_ : name);
     const wnk::Size cell = horizontal ? kStillCell : (row->is_top10 ? wnk::Size{kPosterCell.w + 164.0f, kPosterCell.h} : kPosterCell);
     row->rail = &rows_box_->add<HomeRail>(cell, 28);
+    row->rail->set_cull_margin(is_low_perf_tier() ? 180.0f : 360.0f);
     row->rail->set_width(Dim::fill());
     row->rail->set_height(Dim::fixed(cell.h + 40));
     Row *raw = row.get();
@@ -1612,7 +1650,7 @@ void HomeScreen::advance_hero(int delta) {
 }
 
 void HomeScreen::prefetch_neighbors() {
-    if (hero_pool_.size() <= 1) return;
+    if (hero_pool_.size() <= 1 || is_low_perf_tier()) return;
     const size_t n = hero_pool_.size();
     const size_t prev_idx = (hero_index_ + n - 1) % n;
     const size_t next_idx = (hero_index_ + 1) % n;

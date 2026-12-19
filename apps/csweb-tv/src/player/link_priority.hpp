@@ -22,6 +22,11 @@ struct LinkPreferences {
     bool prefer_dolby_atmos = true;
     bool device_dolby_vision = true;
     bool device_dolby_atmos = true;
+    bool device_uhd = true;
+    bool device_hdr = true;
+    bool device_hevc = true;
+    bool device_dts = false;
+    int max_height = 0;  // 0 = unlimited
 };
 
 int quality_priority(int quality);

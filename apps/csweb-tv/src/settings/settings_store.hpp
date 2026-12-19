@@ -40,6 +40,7 @@ class SettingsStore {
     void save();
     std::string key_for(const std::string &key) const;
     int profile_ = 0;
+    bool read_failed_ = false;
     wnk::storage::KeyValueStore *kv_;
     wnk::async::WorkerPool &pool_;
     nlohmann::json values_ = nlohmann::json::object();

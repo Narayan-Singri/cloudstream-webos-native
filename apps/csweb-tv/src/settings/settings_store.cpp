@@ -2,6 +2,10 @@
 #include "settings/settings_store.hpp"
 
 #include "profiles/profiles.hpp"
+#include "wnk/log.hpp"
+
+#include <chrono>
+#include <thread>
 
 namespace csweb::settings {
 
@@ -22,9 +26,26 @@ std::string SettingsStore::key_for(const std::string &key) const {
 SettingsStore::SettingsStore(wnk::storage::KeyValueStore *kv, wnk::async::WorkerPool &pool) : kv_(kv), pool_(pool) {}
 
 void SettingsStore::load() {
-    if (!kv_) return;
+    if (!kv_) {
+        read_failed_ = true;
+        return;
+    }
     wnk::storage::Entry e;
-    if (kv_->get(kKey, &e) != wnk::storage::Status::Ok) return;
+    wnk::storage::Status st = kv_->get(kKey, &e);
+    if (st == wnk::storage::Status::Unavailable) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        st = kv_->get(kKey, &e);
+    }
+    if (st == wnk::storage::Status::NotFound) {
+        read_failed_ = false;
+        return;
+    }
+    if (st != wnk::storage::Status::Ok) {
+        read_failed_ = true;
+        WNK_LOGW("csweb", "settings: load failed (status=%d); preserving existing DB8 data", static_cast<int>(st));
+        return;
+    }
+    read_failed_ = false;
     auto j = nlohmann::json::parse(e.value, nullptr, false);
     if (j.is_object()) values_ = std::move(j);
 }
@@ -72,7 +93,7 @@ void SettingsStore::erase_profile(int profile) {
 }
 
 void SettingsStore::save() {
-    if (!kv_) return;
+    if (!kv_ || read_failed_) return;
     auto *kv = kv_;
     const std::string data = values_.dump();
     const uint64_t seq = ++seq_;

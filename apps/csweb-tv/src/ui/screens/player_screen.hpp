@@ -24,6 +24,7 @@
 #include "wnk/ui/anim.hpp"
 #include "wnk/ui/navigation.hpp"
 
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -59,10 +60,10 @@ class PlayerScreen : public wnk::ui::Screen {
     void links_changed();
     void start_best(wnk::ui::Ui &ui);
     void play_link(wnk::ui::Ui &ui, size_t index);
-    void start_link(wnk::ui::Ui &ui, const runtime::Link &link);
+    void start_link(wnk::ui::Ui &ui, runtime::Link link);
     void begin_torrent(wnk::ui::Ui &ui, size_t index);
     settings::ProxyRule proxy_rule(const runtime::Link &link) const;
-    void open_link(wnk::ui::Ui &ui, const runtime::Link &link, const std::string &proxy, const std::string &country);
+    void open_link(wnk::ui::Ui &ui, runtime::Link link, const std::string &proxy, const std::string &country);
     void poll_torrent(wnk::ui::Ui &ui);
     void next_mirror(wnk::ui::Ui &ui);
     void no_links(const std::string &why, bool link_hints = true);
@@ -76,6 +77,7 @@ class PlayerScreen : public wnk::ui::Screen {
     void open_audio(wnk::ui::Ui &ui);
     void select_external_subtitle(wnk::ui::Ui &ui, size_t index);
     void auto_select_subtitles();
+    void auto_select_audio();
     void open_subtitle_delay(wnk::ui::Ui &ui);
     int64_t seek_us(bool controls_hidden) const;
     int seek_seconds(bool controls_hidden) const;
@@ -94,6 +96,9 @@ class PlayerScreen : public wnk::ui::Screen {
     std::vector<runtime::Link> links_;
     std::vector<runtime::Subtitle> subtitles_;
     std::set<size_t> errored_;
+    std::set<std::string> errored_urls_;
+    std::map<std::string, int> host_failures_;
+    std::map<std::string, double> host_cooldown_until_ms_;
     runtime::RuntimeClient::RequestId request_ = 0;
     bool loading_ = true;
     bool started_ = false;
@@ -120,9 +125,11 @@ class PlayerScreen : public wnk::ui::Screen {
     bool ended_pending_ = false;
     bool resumed_ = false;
     int64_t pending_seek_us_ = -1;
+    int64_t last_good_position_us_ = -1;
     bool pending_was_paused_ = false;
     bool was_busy_ = false;
     double last_save_ms_ = 0;
+    double link_open_ms_ = 0;
     int64_t duration_us_ = wnk::media::kNoTime;
     wnk::app::WakeLock screen_on_;
 

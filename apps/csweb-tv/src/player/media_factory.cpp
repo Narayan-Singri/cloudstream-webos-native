@@ -3,6 +3,7 @@
 
 #include <cctype>
 
+#include "core/http_url.hpp"
 #include "player/link_priority.hpp"
 #include "player/merged_source.hpp"
 #include "player/sniffing_source.hpp"
@@ -143,7 +144,7 @@ std::unique_ptr<MediaSource> make_source(const runtime::Link &link, std::shared_
         ao.http = http;
         ao.decryption_keys = keys;
         for (auto &h : link_headers(only)) ao.http_stream.headers.push_back(std::move(h));
-        uris.push_back(a.url);
+        uris.push_back(core::canonical_http_url(a.url));
         audio.push_back(std::make_unique<FfmpegSource>(std::move(ao)));
     }
     return std::make_unique<MergedSource>(std::move(video), std::move(uris), std::move(audio));

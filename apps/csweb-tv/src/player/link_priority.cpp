@@ -187,9 +187,31 @@ VideoQualityInfo detect_quality_info(const runtime::Link &link,
 }
 
 int link_priority(const runtime::Link &link, const LinkPreferences &prefs) {
-    int p = quality_priority(link.quality) + kDefaultSourcePriority;
-    if (prefs.prefer_dolby_vision && prefs.device_dolby_vision && is_dolby_vision(link)) p += 2;
-    if (prefs.prefer_dolby_atmos && prefs.device_dolby_atmos && is_dolby_atmos(link)) p += 1;
+    int p = quality_priority(link.quality) * 4 + kDefaultSourcePriority;
+    int est_h = link.quality;
+    if (est_h == 400 || est_h <= 0) {
+        if (is_4k(link)) est_h = 2160;
+        else if (is_1080p(link)) est_h = 1080;
+        else if (is_720p(link)) est_h = 720;
+    }
+    if (prefs.max_height > 0 && est_h > prefs.max_height && est_h != 400) p -= 100;
+    if (!prefs.device_uhd && is_4k(link)) p -= 50;
+    if (is_dolby_vision(link)) {
+        if (!prefs.device_dolby_vision) p -= 80;
+        else if (prefs.prefer_dolby_vision) p += 3;
+    }
+    if (prefs.device_hdr && is_hdr(link)) p += 3;
+    if (prefs.prefer_dolby_atmos && prefs.device_dolby_atmos && is_dolby_atmos(link)) p += 2;
+    if (!prefs.device_dts) {
+        if (contains_ci(link.name, "truehd") || contains_ci(link.source, "truehd") ||
+            contains_ci(link.name, "dts-hd") || contains_ci(link.source, "dts-hd") ||
+            contains_ci(link.name, "dtshd") || contains_ci(link.source, "dtshd")) {
+            p -= 30;
+        } else if (contains_word_ci(link.name, "dts") || contains_word_ci(link.source, "dts")) {
+            p -= 20;
+        }
+    }
+    if (link.link_type == "M3U8" || link.link_type == "DASH") p += 2;
     return p;
 }
 
