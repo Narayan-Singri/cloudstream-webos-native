@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  KIT: external/webos-native-app-kit
+  KIT: webos/external/webos-native-app-kit
 
 jobs:
   host:
@@ -58,23 +58,23 @@ jobs:
             ffmpeg  # the kit's media and player tests generate their clips with the ffmpeg CLI
 
       - name: Check out the kit at the pinned commit
-        run: tools/fetch-kit.sh
+        run: webos/tools/fetch-kit.sh
 
       - name: Cache the bundled FFmpeg
         uses: actions/cache@v4
         with:
           path: ${{ env.KIT }}/build/${{ matrix.preset }}/ffmpeg
-          key: ffmpeg-${{ matrix.preset }}-${{ hashFiles('tools/fetch-kit.sh') }}
+          key: ffmpeg-${{ matrix.preset }}-${{ hashFiles('webos/tools/fetch-kit.sh') }}
 
       - name: Configure
         working-directory: ${{ env.KIT }}
         run: |
           cmake --preset ${{ matrix.preset }} \
-            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/apps/runtime-probe;$GITHUB_WORKSPACE/apps/csweb-tv"
+            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/webos/apps/runtime-probe;$GITHUB_WORKSPACE/webos/apps/csweb-tv"
 
       - name: Build
         working-directory: ${{ env.KIT }}
-        run: $GITHUB_WORKSPACE/tools/retry-transient.sh cmake --build --preset ${{ matrix.preset }} -j"$(nproc)"
+        run: $GITHUB_WORKSPACE/webos/tools/retry-transient.sh cmake --build --preset ${{ matrix.preset }} -j"$(nproc)"
 
       - name: Test (kit and apps)
         if: matrix.preset != 'host-asan'
@@ -98,6 +98,7 @@ jobs:
 
       - name: Test (project tools)
         if: matrix.preset == 'host-debug'
+        working-directory: webos
         run: python3 -m unittest discover -s tests -v
 
       - name: Keep test logs
@@ -119,7 +120,7 @@ jobs:
       # hashFiles cannot read when the cache step evaluates its key again to save.
       - name: Runtime cache key
         id: runtime-key
-        run: echo "key=runtime-aarch64-${{ hashFiles('runtime/**', 'tools/build-runtime.sh', 'tools/fetch-runtime-inputs.sh', 'test-plugins/conformance/**') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=runtime-aarch64-${{ hashFiles('webos/runtime/**', 'webos/tools/build-runtime.sh', 'webos/tools/fetch-runtime-inputs.sh', 'webos/test-plugins/conformance/**') }}" >> "$GITHUB_OUTPUT"
 
       - name: Cache the runtime
         id: runtime-cache
@@ -133,13 +134,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/csweb-runtime-inputs
-          key: runtime-inputs-${{ hashFiles('runtime/inputs.lock') }}
+          key: runtime-inputs-${{ hashFiles('webos/runtime/inputs.lock') }}
 
       - name: Build the runtime from the pinned inputs
         if: steps.runtime-cache.outputs.cache-hit != 'true'
+        working-directory: webos
         run: |
           tools/retry-transient.sh tools/build-runtime.sh
-          tar -C runtime/dist -cf runtime-aarch64.tar runtime-aarch64
+          tar -C runtime/dist -cf "$GITHUB_WORKSPACE/runtime-aarch64.tar" runtime-aarch64
 
       - name: Keep the runtime for the package
         uses: actions/upload-artifact@v4
@@ -162,7 +164,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends cmake make pkg-config python3 git curl xz-utils
 
       - name: Check out the kit at the pinned commit
-        run: tools/fetch-kit.sh
+        run: webos/tools/fetch-kit.sh
 
       - uses: ./.github/actions/webos-ndk
 
@@ -172,25 +174,27 @@ jobs:
           name: runtime-aarch64
 
       - name: Put the runtime in place
+        working-directory: webos
         run: |
           mkdir -p runtime/dist
-          tar -C runtime/dist -xf runtime-aarch64.tar
+          tar -C runtime/dist -xf "$GITHUB_WORKSPACE/runtime-aarch64.tar"
           test -f runtime/dist/runtime-aarch64/lib/ld-musl-aarch64.so.1
 
       - name: Cache TorrServer
         uses: actions/cache@v4
         with:
-          path: build/torrserver
-          key: torrserver-${{ hashFiles('tools/build-torrserver.sh') }}
+          path: webos/build/torrserver
+          key: torrserver-${{ hashFiles('webos/tools/build-torrserver.sh') }}
 
       - name: Build TorrServer (torrent and magnet links)
+        working-directory: webos
         run: test -f build/torrserver/torrserver-arm64 || tools/retry-transient.sh tools/build-torrserver.sh
 
       - name: Cache the bundled FFmpeg
         uses: actions/cache@v4
         with:
           path: ${{ env.KIT }}/build/webos-release/ffmpeg
-          key: ffmpeg-webos-release-${{ hashFiles('tools/fetch-kit.sh', '.github/actions/webos-ndk/action.yml') }}
+          key: ffmpeg-webos-release-${{ hashFiles('webos/tools/fetch-kit.sh', '.github/actions/webos-ndk/action.yml') }}
 
       - name: Configure
         working-directory: ${{ env.KIT }}
@@ -198,12 +202,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           cmake --preset webos-release \
-            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/apps/runtime-probe;$GITHUB_WORKSPACE/apps/csweb-tv" \
+            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/webos/apps/runtime-probe;$GITHUB_WORKSPACE/webos/apps/csweb-tv" \
             ${VERSION:+-DCSWEB_VERSION="$VERSION"}
 
       - name: Build and check the package
         working-directory: ${{ env.KIT }}
-        run: $GITHUB_WORKSPACE/tools/retry-transient.sh cmake --build --preset webos-release -j"$(nproc)" --target csweb-tv-ipk
+        run: $GITHUB_WORKSPACE/webos/tools/retry-transient.sh cmake --build --preset webos-release -j"$(nproc)" --target csweb-tv-ipk
 
       - name: Upload the package
         uses: actions/upload-artifact@v4
@@ -243,19 +247,19 @@ jobs:
             apk policy gcc musl-dev binutils openjdk8-jdk wolfssl-jni-dev
           ' > /tmp/art-toolchain
           TOOLCHAIN=$(sha256sum /tmp/art-toolchain | cut -d' ' -f1)
-          echo "key=art-armv7-native-v1-${{ hashFiles('runtime/build-art-armv7.sh') }}-${IMAGE_ID#sha256:}-$TOOLCHAIN" >> "$GITHUB_OUTPUT"
+          echo "key=art-armv7-native-v1-${{ hashFiles('webos/runtime/build-art-armv7.sh') }}-${IMAGE_ID#sha256:}-$TOOLCHAIN" >> "$GITHUB_OUTPUT"
 
       - name: Restore the ART package
         id: art-cache
         uses: actions/cache/restore@v4
         with:
-          path: runtime/native/out/art-armv7
+          path: webos/runtime/native/out/art-armv7
           key: ${{ steps.art-key.outputs.key }}
 
       - name: Build ART natively for armv7
         if: steps.art-cache.outputs.cache-hit != 'true'
         run: |
-          docker run --rm --platform linux/arm/v7 -v "$GITHUB_WORKSPACE":/p \
+          docker run --rm --platform linux/arm/v7 -v "$GITHUB_WORKSPACE/webos":/p \
             alpine:edge sh /p/runtime/build-art-armv7.sh
 
       # Save immediately: a failure in the later runtime job must not discard a successful ART build.
@@ -263,14 +267,14 @@ jobs:
         if: steps.art-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: runtime/native/out/art-armv7
+          path: webos/runtime/native/out/art-armv7
           key: ${{ steps.art-key.outputs.key }}
 
       - name: Keep the ART package and provenance
         uses: actions/upload-artifact@v4
         with:
           name: art-armv7
-          path: runtime/native/out/art-armv7/
+          path: webos/runtime/native/out/art-armv7/
           if-no-files-found: error
           retention-days: 14
 
@@ -285,7 +289,7 @@ jobs:
 
       - name: Runtime cache key
         id: runtime-key
-        run: echo "key=runtime-armv7-${{ hashFiles('runtime/**', 'tools/build-runtime.sh', 'tools/fetch-runtime-inputs.sh', 'tools/instrument-legacy-loader.py', 'test-plugins/conformance/**') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=runtime-armv7-${{ hashFiles('webos/runtime/**', 'webos/tools/build-runtime.sh', 'webos/tools/fetch-runtime-inputs.sh', 'webos/tools/instrument-legacy-loader.py', 'webos/test-plugins/conformance/**') }}" >> "$GITHUB_OUTPUT"
 
       - name: Cache the runtime
         id: runtime-cache
@@ -301,11 +305,12 @@ jobs:
         id: fixture-cache
         uses: actions/cache@v4
         with:
-          path: test-plugins/conformance/out/CswebConformance.cs3
-          key: conformance-fixture-${{ hashFiles('test-plugins/conformance/**') }}
+          path: webos/test-plugins/conformance/out/CswebConformance.cs3
+          key: conformance-fixture-${{ hashFiles('webos/test-plugins/conformance/**') }}
 
       - name: Build the conformance fixture
         if: steps.fixture-cache.outputs.cache-hit != 'true'
+        working-directory: webos
         run: |
           # It compiles against CloudStream's classes.jar, pinned in runtime/inputs.lock (build-runtime.sh
           # puts it in evidence/ later, too late for this step).
@@ -313,7 +318,7 @@ jobs:
           mirror=$(sed -n 's/^# mirror: //p' runtime/inputs.lock)
           curl -fsSL --retry 3 -o evidence/cloudstream-app/classes.jar "$mirror/${path//\//_}"
           echo "$sha  evidence/cloudstream-app/classes.jar" | sha256sum -c -
-          docker run --rm -v "$GITHUB_WORKSPACE":/p eclipse-temurin:17-jdk sh /p/test-plugins/conformance/build.sh
+          docker run --rm -v "$GITHUB_WORKSPACE/webos":/p eclipse-temurin:17-jdk sh /p/test-plugins/conformance/build.sh
           sudo chown -R "$(id -u):$(id -g)" test-plugins/conformance/out
           git checkout -- test-plugins/conformance/out/SHA256SUMS  # the zip is not byte-reproducible
 
@@ -321,7 +326,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: conformance-fixture
-          path: test-plugins/conformance/out/CswebConformance.cs3
+          path: webos/test-plugins/conformance/out/CswebConformance.cs3
           if-no-files-found: error
           retention-days: 3
 
@@ -330,23 +335,24 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/csweb-runtime-inputs
-          key: runtime-inputs-legacy-${{ hashFiles('runtime/inputs.lock', 'runtime/inputs-armv7.lock') }}
+          key: runtime-inputs-legacy-${{ hashFiles('webos/runtime/inputs.lock', 'webos/runtime/inputs-armv7.lock') }}
 
       - name: Get the native ART package
         if: steps.runtime-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: art-armv7
-          path: runtime/native/out/art-armv7
+          path: webos/runtime/native/out/art-armv7
 
       # Pinned by runtime/inputs-armv7.lock (docs/legacy-build.md); the rebuilt ART artifact is only used
       # when that lock is removed to move the pins.
       - name: Build the runtime
         if: steps.runtime-cache.outputs.cache-hit != 'true'
+        working-directory: webos
         run: |
-          CSWEB_ARMV7_ART_DIR="$GITHUB_WORKSPACE/runtime/native/out/art-armv7" \
+          CSWEB_ARMV7_ART_DIR="$GITHUB_WORKSPACE/webos/runtime/native/out/art-armv7" \
             tools/retry-transient.sh tools/build-runtime.sh --arch armv7
-          tar -C runtime/dist -cf runtime-armv7.tar runtime-armv7
+          tar -C runtime/dist -cf "$GITHUB_WORKSPACE/runtime-armv7.tar" runtime-armv7
 
       - name: Keep the runtime for the package
         uses: actions/upload-artifact@v4
@@ -370,7 +376,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends cmake make pkg-config python3 git curl xz-utils
 
       - name: Check out the kit at the pinned commit
-        run: tools/fetch-kit.sh
+        run: webos/tools/fetch-kit.sh
 
       - uses: ./.github/actions/webos-ndk
 
@@ -380,32 +386,34 @@ jobs:
           name: runtime-armv7
 
       - name: Put the runtime in place
+        working-directory: webos
         run: |
           mkdir -p runtime/dist
-          tar -C runtime/dist -xf runtime-armv7.tar
+          tar -C runtime/dist -xf "$GITHUB_WORKSPACE/runtime-armv7.tar"
           test -f runtime/dist/runtime-armv7/lib/ld-musl-armhf.so.1
           test -f runtime/dist/runtime-armv7/trust/ca-bundle.pem
 
       - name: Cache TorrServer
         uses: actions/cache@v4
         with:
-          path: build/torrserver
-          key: torrserver-${{ hashFiles('tools/build-torrserver.sh') }}
+          path: webos/build/torrserver
+          key: torrserver-${{ hashFiles('webos/tools/build-torrserver.sh') }}
 
       - name: Build TorrServer (torrent and magnet links)
+        working-directory: webos
         run: test -f build/torrserver/torrserver-arm64 || tools/retry-transient.sh tools/build-torrserver.sh
 
       - name: Cache the bundled FFmpeg
         uses: actions/cache@v4
         with:
           path: ${{ env.KIT }}/build/webos-legacy/ffmpeg
-          key: ffmpeg-webos-release-${{ hashFiles('tools/fetch-kit.sh', '.github/actions/webos-ndk/action.yml') }}
+          key: ffmpeg-webos-release-${{ hashFiles('webos/tools/fetch-kit.sh', '.github/actions/webos-ndk/action.yml') }}
 
       - name: Cache the bundled libcurl sources
         uses: actions/cache@v4
         with:
           path: ~/.cache/wnk/libcurl
-          key: libcurl-sources-${{ hashFiles('tools/build-libcurl-webos.sh') }}
+          key: libcurl-sources-${{ hashFiles('webos/tools/build-libcurl-webos.sh') }}
 
       - name: Configure
         working-directory: ${{ env.KIT }}
@@ -413,12 +421,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           cmake --preset webos-release -B build/webos-legacy \
-            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/apps/csweb-tv" -DCSWEB_LEGACY=ON \
+            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/webos/apps/csweb-tv" -DCSWEB_LEGACY=ON \
             ${VERSION:+-DCSWEB_VERSION="$VERSION"}
 
       - name: Build and check the package
         working-directory: ${{ env.KIT }}
-        run: $GITHUB_WORKSPACE/tools/retry-transient.sh cmake --build build/webos-legacy -j"$(nproc)" --target csweb-tv-ipk
+        run: $GITHUB_WORKSPACE/webos/tools/retry-transient.sh cmake --build build/webos-legacy -j"$(nproc)" --target csweb-tv-ipk
 
       - name: Upload the package
         uses: actions/upload-artifact@v4
@@ -445,7 +453,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends cmake make pkg-config python3 git curl xz-utils
 
       - name: Check out the kit at the pinned commit
-        run: tools/fetch-kit.sh
+        run: webos/tools/fetch-kit.sh
 
       - uses: ./.github/actions/webos-ndk
 
@@ -461,12 +469,13 @@ jobs:
           name: runtime-armv7
 
       - name: Put the runtimes in place
+        working-directory: webos
         run: |
           mkdir -p runtime/dist
-          tar -C runtime/dist -xf runtime-aarch64.tar
+          tar -C runtime/dist -xf "$GITHUB_WORKSPACE/runtime-aarch64.tar"
           test -f runtime/dist/runtime-aarch64/lib/ld-musl-aarch64.so.1
-          if [[ -f runtime-armv7.tar ]]; then
-            tar -C runtime/dist -xf runtime-armv7.tar
+          if [[ -f "$GITHUB_WORKSPACE/runtime-armv7.tar" ]]; then
+            tar -C runtime/dist -xf "$GITHUB_WORKSPACE/runtime-armv7.tar"
             test -f runtime/dist/runtime-armv7/trust/ca-bundle.pem
           else
             echo "::warning::no armv7 runtime: the slim package will serve 64-bit TVs only"
@@ -476,29 +485,31 @@ jobs:
       # package is org.csweb.tv and would start it without the image (runtime and plugins 2-3x slower to start, TV test
       # 2026-12-09). Compile it again for /tmp/org.csweb.tv/rt (about 2 minutes, dex2oat under qemu-arm).
       - name: Compile the armv7 boot image for the slim package
-        if: hashFiles('runtime/dist/runtime-armv7/AOT.json') != ''
+        if: hashFiles('webos/runtime/dist/runtime-armv7/AOT.json') != ''
+        working-directory: webos
         run: tools/retry-transient.sh tools/retarget-aot.sh runtime/dist/runtime-armv7 /tmp/org.csweb.tv/rt
 
       - name: Cache TorrServer
         uses: actions/cache@v4
         with:
-          path: build/torrserver
-          key: torrserver-${{ hashFiles('tools/build-torrserver.sh') }}
+          path: webos/build/torrserver
+          key: torrserver-${{ hashFiles('webos/tools/build-torrserver.sh') }}
 
       - name: Build TorrServer (torrent and magnet links)
+        working-directory: webos
         run: test -f build/torrserver/torrserver-armv7 || tools/retry-transient.sh tools/build-torrserver.sh
 
       - name: Cache the bundled FFmpeg
         uses: actions/cache@v4
         with:
           path: ${{ env.KIT }}/build/webos-slim/ffmpeg
-          key: ffmpeg-webos-release-${{ hashFiles('tools/fetch-kit.sh', '.github/actions/webos-ndk/action.yml') }}
+          key: ffmpeg-webos-release-${{ hashFiles('webos/tools/fetch-kit.sh', '.github/actions/webos-ndk/action.yml') }}
 
       - name: Cache the bundled libcurl sources
         uses: actions/cache@v4
         with:
           path: ~/.cache/wnk/libcurl
-          key: libcurl-sources-${{ hashFiles('tools/build-libcurl-webos.sh') }}
+          key: libcurl-sources-${{ hashFiles('webos/tools/build-libcurl-webos.sh') }}
 
       - name: Configure
         working-directory: ${{ env.KIT }}
@@ -506,12 +517,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           cmake --preset webos-release -B build/webos-slim \
-            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/apps/csweb-tv" -DCSWEB_RUNTIME_DOWNLOAD=ON \
+            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/webos/apps/csweb-tv" -DCSWEB_RUNTIME_DOWNLOAD=ON \
             ${VERSION:+-DCSWEB_VERSION="$VERSION"}
 
       - name: Build and check the package
         working-directory: ${{ env.KIT }}
-        run: $GITHUB_WORKSPACE/tools/retry-transient.sh cmake --build build/webos-slim -j"$(nproc)" --target csweb-tv-ipk
+        run: $GITHUB_WORKSPACE/webos/tools/retry-transient.sh cmake --build build/webos-slim -j"$(nproc)" --target csweb-tv-ipk
 
       - name: Collect the package and the runtime archives
         working-directory: ${{ env.KIT }}
@@ -586,7 +597,7 @@ jobs:
             -v /tmp/legacy-repro/runtime/runtime-armv7:/runtime:ro \
             -v /tmp/legacy-repro/plugins:/plugins:ro \
             -v /tmp/legacy-repro/logs:/logs \
-            -v "$GITHUB_WORKSPACE/tools/test-legacy-runtime.py":/test.py:ro \
+            -v "$GITHUB_WORKSPACE/webos/tools/test-legacy-runtime.py":/test.py:ro \
             csweb-legacy-test python3 /test.py --runtime /runtime --output /logs --probes \
             /plugins/BilibiliProvider.cs3 /plugins/CswebConformance.cs3
 
