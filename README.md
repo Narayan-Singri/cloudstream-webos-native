@@ -303,6 +303,45 @@ Report reproducible bugs in [Issues](https://github.com/sostk/cloudstream-webos-
 Only install extensions you trust: they execute code in the runtime, and a matching hash does not
 establish publisher trust.
 
+## Proposed Rust Migration
+
+This repository is evaluating an incremental, selective migration of suitable platform-independent C++ core logic into Rust. All items below are **proposed** and have not been integrated into production builds.
+
+### Objective
+- Selectively port isolated, platform-independent C++ utilities to Rust to improve long-term maintainability and memory safety.
+- Measure any performance, memory, or binary-size impact through reproducible benchmarks rather than assumptions.
+
+### Initial migration candidate
+- Episode grouping and range calculation (`apps/csweb-tv/src/runtime/episode_groups.cpp`):
+  - Preserve existing season and dub grouping.
+  - Preserve episode ordering, fallback numbering for missing episode numbers, range boundaries, overload threshold, and empty-input behaviour.
+
+### Potential future candidates (subject to evaluation)
+- Search suggestion processing.
+- Media seek calculations.
+- URL parsing.
+- Other isolated, platform-independent utilities.
+
+### Integration strategy
+- Migrate incrementally, one component at a time.
+- Expose a minimal C ABI for interoperability with existing C++ callers.
+- Retain existing C++ implementations as reference baselines during validation.
+- Keep rollback straightforward until parity and stability are confirmed.
+
+### Protected functionality
+The following areas remain unchanged and protected during evaluation:
+- Existing UI and animations.
+- Video playback and hardware acceleration.
+- HDR, HLG, and Dolby Vision behaviour.
+- Audio and subtitle handling.
+- Plugin compatibility and runtime behaviour.
+- Existing webOS packaging and device support.
+
+### Validation strategy
+- Differential testing comparing C++ and Rust outputs across normal, empty, large, and boundary inputs.
+- Memory usage, binary size, and execution performance comparisons.
+- Physical device regression testing prior to any production adoption.
+
 ## Repository map and further reading
 
 | Path | Purpose |
