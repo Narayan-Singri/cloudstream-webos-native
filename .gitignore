@@ -1,21 +1,22 @@
-# Upstream checkouts (pinned by commit in docs/research/*.md); the kit patch lives in docs/kit-patches/
+# Upstream checkouts (pinned by commit in webos/docs/research/*.md); the kit patch lives in webos/docs/kit-patches/
 /external/
+/webos/external/
 
 # Third-party binaries: never committed. Their SHA-256 sums and source URLs are.
 *.cs3
 *.apk
-/evidence/cloudstream-app/*.jar
-/runtime/rootfs/
-/runtime/trust/cacerts
-/runtime/trust/ca-bundle.pem
+/webos/evidence/cloudstream-app/*.jar
+/webos/runtime/rootfs/
+/webos/runtime/trust/cacerts
+/webos/runtime/trust/ca-bundle.pem
 
-# Build outputs (reproducible with runtime/build.sh, runtime/native/build-native.sh)
-/runtime/out/
-/runtime/native/out/
+# Build outputs (reproducible with webos/runtime/build.sh, webos/runtime/native/build-native.sh)
+/webos/runtime/out/
+/webos/runtime/native/out/
 __pycache__/
 *.pyc
 *.dex
-/runtime/dist/
+/webos/runtime/dist/
 *.ipk
 .env
 node_modules/

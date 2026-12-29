@@ -100,7 +100,7 @@ jobs:
               "type": "native",
               "title": "CSWeb TV",
               "appDescription": "Runs CloudStream extensions natively on the TV. Ships no content or plugins.",
-              "iconUri": f"https://raw.githubusercontent.com/{repo}/{sha}/apps/csweb-tv/packaging/icons/largeIcon.png",
+              "iconUri": f"https://raw.githubusercontent.com/{repo}/{sha}/webos/apps/csweb-tv/packaging/icons/largeIcon.png",
               "sourceUrl": f"https://github.com/{repo}",
               "rootRequired": False,
               "ipkUrl": ipk,
@@ -145,8 +145,8 @@ jobs:
         run: |
           ipk="dist-legacy/org.csweb.tv.legacy_${VERSION}_arm.ipk"
           if [[ ! -f "$ipk" ]]; then echo "No legacy package built; publishing the main package only"; exit 0; fi
-          if [[ ! -f runtime/licenses-armv7/packages.tsv ]]; then
-            echo "::warning::legacy package built but runtime/licenses-armv7/ is missing; not publishing it"; exit 0
+          if [[ ! -f webos/runtime/licenses-armv7/packages.tsv ]]; then
+            echo "::warning::legacy package built but webos/runtime/licenses-armv7/ is missing; not publishing it"; exit 0
           fi
           (cd dist-legacy && sha256sum "$(basename "$ipk")" > SHA256SUMS-legacy && cat SHA256SUMS-legacy)
           python3 - "$VERSION" <<'EOF'
@@ -161,7 +161,7 @@ jobs:
               "title": "CSWeb TV Legacy",
               "appDescription": "CSWeb TV for older LG TVs with a 32-bit kernel (webOS 4.x and similar). "
                                 "Runs CloudStream extensions natively. Ships no content or plugins.",
-              "iconUri": f"https://raw.githubusercontent.com/{repo}/{sha}/apps/csweb-tv/packaging/icons/largeIcon.png",
+              "iconUri": f"https://raw.githubusercontent.com/{repo}/{sha}/webos/apps/csweb-tv/packaging/icons/largeIcon.png",
               "sourceUrl": f"https://github.com/{repo}",
               "rootRequired": False,
               "ipkUrl": ipk,
@@ -177,13 +177,13 @@ jobs:
         env:
           LEGACY_FILES: ${{ steps.legacy.outputs.files }}
         run: |
-          kit=$(tools/fetch-kit.sh --print)
-          inputs=$(sed -n 's#^\# mirror: .*/download/##p' runtime/inputs.lock)
+          kit=$(webos/tools/fetch-kit.sh --print)
+          inputs=$(sed -n 's#^\# mirror: .*/download/##p' webos/runtime/inputs.lock)
           sha=$(cut -d' ' -f1 dist/SHA256SUMS)
-          # The changelog for this version (docs/release-notes/<version>.md) comes first, when there is one.
+          # The changelog for this version (webos/docs/release-notes/<version>.md) comes first, when there is one.
           : > notes.md
-          if [[ -f "docs/release-notes/$VERSION.md" ]]; then
-            { cat "docs/release-notes/$VERSION.md"; echo; echo "---"; echo; } >> notes.md
+          if [[ -f "webos/docs/release-notes/$VERSION.md" ]]; then
+            { cat "webos/docs/release-notes/$VERSION.md"; echo; echo "---"; echo; } >> notes.md
           fi
           cat >> notes.md <<EOF
           CSWeb TV $VERSION for LG webOS TVs (ARM), built by CI from commit \`$GITHUB_SHA\`.

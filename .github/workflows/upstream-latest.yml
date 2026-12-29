@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  KIT: external/webos-native-app-kit
+  KIT: webos/external/webos-native-app-kit
 
 jobs:
   latest:
@@ -27,9 +27,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build the runtime from the latest upstream inputs
+        working-directory: webos
         run: tools/build-runtime.sh --latest 2>&1 | tee build-runtime.log
 
       - name: Report what moved
+        working-directory: webos
         run: |
           {
             echo "## Upstream compared with the pinned inputs"
@@ -69,7 +71,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends cmake make pkg-config python3 git curl xz-utils
 
       - name: Check out the kit at the pinned commit
-        run: tools/fetch-kit.sh
+        run: webos/tools/fetch-kit.sh
 
       - uses: ./.github/actions/webos-ndk
 
@@ -77,7 +79,7 @@ jobs:
         working-directory: ${{ env.KIT }}
         run: |
           cmake --preset webos-release \
-            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/apps/runtime-probe;$GITHUB_WORKSPACE/apps/csweb-tv"
+            -DWNK_EXTRA_APP_DIRS="$GITHUB_WORKSPACE/webos/apps/runtime-probe;$GITHUB_WORKSPACE/webos/apps/csweb-tv"
           cmake --build --preset webos-release -j"$(nproc)" --target csweb-tv-ipk
 
       - name: Upload the untested package
